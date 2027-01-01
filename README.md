@@ -84,7 +84,7 @@ tiktok-video-agent/
 │  └─ secret_scan.py           pre-push secret scanner (CI gate)
 ├─ config/settings.json        all tunables (slots, durations, thresholds, models)
 ├─ config/style-catalog.json   the chibi_absurd_pov style bible + story formula
-├─ tests/                      145 pytest tests (unit + integration + fake-network e2e)
+├─ tests/                      150 pytest tests (unit + integration + fake-network e2e)
 ├─ docs/architecture.md        internals, data flow, history schema, failure handling
 ├─ docs/reference-style.md     visual/audio style guide derived from the reference video
 ├─ state/history.json          the permanent production history (tracked in git)
@@ -241,7 +241,7 @@ Before any generation, and on every candidate, `OriginalityChecker` compares the
 ## Testing
 
 ```bash
-python -m pytest -q            # 145 tests
+python -m pytest -q            # 150 tests
 npm run typecheck              # tsc --noEmit
 python scripts/secret_scan.py  # 0 findings
 ```

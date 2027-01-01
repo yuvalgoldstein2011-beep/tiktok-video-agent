@@ -79,7 +79,7 @@ Required per-video fields are enforced on insert (`REQUIRED_VIDEO_FIELDS` in `ag
 
 ## Tests
 
-`tests/` (145 tests):
+`tests/` (150 tests):
 
 - `test_characters.py`, `test_story_schema.py`, `test_originality.py` — validation and originality logic.
 - `test_history.py` — persistence, integrity, immutable fields, append-only behaviour.
