@@ -135,8 +135,8 @@
     "crf": 18
   },
   "gemini": {
-    "model": "gemini-2.5-flash",
-    "fallback_models": ["gemini-flash-latest", "gemini-2.5-flash-lite"],
+    "model": "gemini-3.5-flash",
+    "fallback_models": ["gemini-3.5-flash-lite", "gemini-flash-latest"],
     "embedding_model": "gemini-embedding-001",
     "temperature": 1.0,
     "max_output_tokens": 8192,

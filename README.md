@@ -6,7 +6,7 @@ Every frame, voice line, music note, caption, cut and camera move is generated f
 
 | Stage | Tool (all free) |
 | --- | --- |
-| Story, script, characters, scenes, caption, hashtags | Google Gemini API free tier (`gemini-2.5-flash` + `gemini-embedding-001`) |
+| Story, script, characters, scenes, caption, hashtags | Google Gemini API free tier (`gemini-3.5-flash` + `gemini-embedding-001`) |
 | Originality check (script / concept / semantic) | Pure Python + Gemini embeddings |
 | Voices (British narrator + distinct voice per character) | Microsoft Edge TTS via `edge-tts` (free, no key) |
 | Word-level subtitle timings | Edge TTS `WordBoundary` events |
@@ -257,4 +257,4 @@ A real full render was also verified locally: 89.75 s, 1080×1920, 30 fps, H.264
 - GitHub Actions cron can start a few minutes late; the late guard and `now + 4 min` rule handle this. Render takes ~7 minutes on a 4-vCPU runner, well inside the 4-hour lead window.
 - TikTok's own review/moderation after Buffer hands off the post is outside the agent's control; the agent records Buffer's `scheduled`/`published` statuses.
 - The workflow needs `permissions: contents: write` (already set) to commit `state/history.json` using the built-in `GITHUB_TOKEN`; no PAT is needed at runtime.
-- The free Gemini tier has rate limits; the client retries with backoff, falls back to `gemini-flash-latest` / `gemini-2.5-flash-lite` on 404, and fails the slot cleanly (never publishes) if it cannot get an original, valid story.
+- The free Gemini tier has rate limits; the client retries with backoff, falls back to `gemini-3.5-flash-lite` / `gemini-flash-latest` on 404 or outage, and fails the slot cleanly (never publishes) if it cannot get an original, valid story. `GEMINI_MODEL` overrides the primary model. As of January 2027 the older `gemini-2.5-flash` / `gemini-2.5-flash-lite` models return 404 for new API keys, which is why `gemini-3.5-flash` is the default.

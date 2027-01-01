@@ -35,7 +35,7 @@ class GeminiClient:
     def __init__(
         self,
         api_key: str,
-        model: str = "gemini-2.5-flash",
+        model: str = "gemini-3.5-flash",
         fallback_models: list[str] | None = None,
         embedding_model: str = "gemini-embedding-001",
         temperature: float = 1.0,
@@ -62,7 +62,7 @@ class GeminiClient:
         return bool(self.api_key)
 
     # ------------------------------------------------------------------ HTTP
-    def _request(self, model: str, method: str, payload: dict[str, Any], timeout: float = 120.0) -> dict[str, Any]:
+    def _request(self, model: str, method: str, payload: dict[str, Any], timeout: float = 180.0) -> dict[str, Any]:
         url = f"{self.base_url}/models/{model}:{method}"
         headers = {"x-goog-api-key": self.api_key, "Content-Type": "application/json"}
         last_err: Exception | None = None

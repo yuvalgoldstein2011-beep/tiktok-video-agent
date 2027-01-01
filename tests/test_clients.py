@@ -66,7 +66,7 @@ def test_generate_json_parses_fenced_json_and_sends_expected_payload():
     data = client.generate_json("Write a story", system="You are a writer", temperature=0.4, max_tokens=512)
     assert data == {"title": "Toast", "n": 2}
     call = session.calls[0]
-    assert call["url"].endswith("/models/gemini-2.5-flash:generateContent")
+    assert call["url"].endswith("/models/gemini-3.5-flash:generateContent")
     assert call["headers"]["x-goog-api-key"] == "test-gemini-key"
     assert "test-gemini-key" not in call["url"]
     gen = call["json"]["generationConfig"]
@@ -96,7 +96,7 @@ def test_404_falls_back_to_next_model():
         fallback_models=["gemini-flash-latest", "gemini-2.5-flash-lite"],
     )
     assert client.generate_json("x") == {"ok": True}
-    assert "gemini-2.5-flash:generateContent" in session.calls[0]["url"]
+    assert "gemini-3.5-flash:generateContent" in session.calls[0]["url"]
     assert "gemini-flash-latest:generateContent" in session.calls[1]["url"]
 
 

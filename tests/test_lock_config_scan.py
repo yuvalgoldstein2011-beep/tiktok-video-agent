@@ -81,7 +81,7 @@ def test_load_config_reads_settings_and_env(tmp_path, clean_env):
     assert cfg.style_id == "chibi_absurd_pov"
     assert cfg.narrator_voice == "en-GB-RyanNeural"
     assert cfg.narrator_rate == "+6%"
-    assert cfg.gemini_model == "gemini-2.5-flash"
+    assert cfg.gemini_model == "gemini-3.5-flash"
     assert cfg.state_dir == tmp_path / "state"
     assert cfg.work_dir == tmp_path / "work"
     assert cfg.out_dir == tmp_path / "out"
