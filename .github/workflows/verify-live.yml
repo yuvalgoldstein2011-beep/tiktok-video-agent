@@ -96,7 +96,7 @@ jobs:
               print("models list error:", type(exc).__name__, str(exc)[:200])
           # Probe candidate text models directly and print the exact status/body of failures.
           payload = {
-              "contents": [{"role": "user", "parts": [{"text": "Return JSON {\\"ok\\": true}"}]}],
+              "contents": [{"role": "user", "parts": [{"text": 'Return JSON {"ok": true}'}]}],
               "generationConfig": {"temperature": 0.0, "maxOutputTokens": 512, "responseMimeType": "application/json"},
           }
           candidates = [cfg.gemini_model, "gemini-flash-latest", "gemini-2.5-flash-lite", "gemini-3.8-flash", "gemini-3.5-flash", "gemini-flash-lite-latest"]
