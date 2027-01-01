@@ -17,7 +17,7 @@ on:
         default: true
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: tiktok-video-agent-verify
@@ -124,6 +124,29 @@ jobs:
         shell: bash
         run: |
           python -m agent prepare --slot "${{ github.event.inputs.publish_slot }}" --publish --yes --json
+
+      - name: Persist history after a real publish (only when publish_slot is set)
+        if: ${{ always() && github.event.inputs.publish_slot != '' }}
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add state/history.json
+          if git diff --cached --quiet; then
+            echo "No history changes to commit."
+            exit 0
+          fi
+          git commit -m "chore(state): record verify-live publish for ${{ github.event.inputs.publish_slot }}"
+          for attempt in 1 2 3; do
+            if git push origin HEAD:main; then
+              echo "History pushed."
+              exit 0
+            fi
+            echo "Push attempt $attempt failed; rebasing on latest main..."
+            git pull --rebase origin main || true
+          done
+          echo "ERROR: could not push state/history.json"
+          exit 1
 
       - name: Upload verification artifacts
         if: always()

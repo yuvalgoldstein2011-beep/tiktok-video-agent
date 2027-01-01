@@ -311,24 +311,38 @@ class BufferClient:
 
     # ------------------------------------------------------------- resolve
     def resolve_channel(self, preferred_channel_id: str = "", organization_id: str = "", service: str = "tiktok") -> dict[str, Any]:
-        """Find the TikTok channel + its organization, honouring explicit IDs when given."""
+        """Find the TikTok channel + its organization, honouring an explicit id when given.
+
+        `preferred_channel_id` is matched against channel ids first. If it does not match any id but
+        equals a channel's display name / handle (e.g. a name was saved in BUFFER_CHANNEL_ID), that
+        channel is used and the result reports resolved_by="name" instead of failing publishing.
+        """
         orgs = self.get_organizations()
         if not orgs:
             raise BufferConfigError("No Buffer organizations found for this API key")
         if organization_id:
             orgs = [o for o in orgs if str(o["id"]) == str(organization_id)] or [{"id": organization_id, "name": organization_id}]
         available: list[dict[str, Any]] = []
+        wanted = str(preferred_channel_id).strip().lower()
+        name_hit: dict[str, Any] | None = None
         for org in orgs:
             channels = self.list_channels(org["id"])
             available.extend([{**c, "organization_id": org["id"]} for c in channels])
             if preferred_channel_id:
                 for ch in channels:
                     if str(ch["id"]) == str(preferred_channel_id):
-                        return {"channel": ch, "organization_id": org["id"], "organization_name": org.get("name", "")}
+                        return {"channel": ch, "organization_id": org["id"], "organization_name": org.get("name", ""), "resolved_by": "id"}
+                for ch in channels:
+                    names = {str(ch.get("name", "")).strip().lower(), str(ch.get("displayName", "")).strip().lower()}
+                    names.discard("")
+                    if wanted and wanted in names and name_hit is None:
+                        name_hit = {"channel": ch, "organization_id": org["id"], "organization_name": org.get("name", ""), "resolved_by": "name"}
             else:
                 for ch in channels:
                     if ch["service"] == service:
-                        return {"channel": ch, "organization_id": org["id"], "organization_name": org.get("name", "")}
+                        return {"channel": ch, "organization_id": org["id"], "organization_name": org.get("name", ""), "resolved_by": "service"}
+        if name_hit is not None:
+            return name_hit
         if preferred_channel_id:
             raise BufferConfigError(f"BUFFER_CHANNEL_ID {preferred_channel_id} was not found in the Buffer account")
         services = sorted({c["service"] for c in available})
@@ -348,6 +362,12 @@ class BufferClient:
         resolved = self.resolve_channel(preferred_channel_id=channel_id, organization_id=organization_id)
         channel = resolved["channel"]
         org_id = resolved["organization_id"]
+        if resolved.get("resolved_by") == "name":
+            self.logger.warning(
+                "buffer_channel_resolved_by_name",
+                channel_id=str(channel["id"]),
+                hint="BUFFER_CHANNEL_ID matches a channel name; set it to the channel id to avoid ambiguity",
+            )
         asset = self.upload_video(video_path, org_id)
         asset_id = str(asset["id"])
         if asset.get("status") != "ready":
@@ -363,6 +383,7 @@ class BufferClient:
             "asset_id": asset_id,
             "channel_id": str(channel["id"]),
             "channel_name": channel.get("displayName") or channel.get("name") or "",
+            "channel_resolved_by": resolved.get("resolved_by"),
             "organization_id": org_id,
             "due_at_utc": _iso_utc(due_at),
             "post": post,

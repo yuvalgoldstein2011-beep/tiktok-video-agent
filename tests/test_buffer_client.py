@@ -306,6 +306,10 @@ def test_resolve_channel_honours_ids_and_errors_when_absent():
     assert res["organization_id"] == "org2" and res["channel"]["id"] == "tt2"
     res = client.resolve_channel(preferred_channel_id="yt1", organization_id="org1")
     assert res["organization_id"] == "org1" and res["channel"]["service"] == "youtube"
+    assert res["resolved_by"] == "id"
+    # A display name saved in BUFFER_CHANNEL_ID still resolves (case-insensitively), flagged as resolved_by="name".
+    res = client.resolve_channel(preferred_channel_id="tiktok two")
+    assert res["channel"]["id"] == "tt2" and res["resolved_by"] == "name" and res["organization_id"] == "org2"
     with pytest.raises(BufferConfigError) as exc:
         client.resolve_channel(preferred_channel_id="nope")
     assert "not found" in str(exc.value)
