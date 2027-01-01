@@ -248,6 +248,18 @@ def test_nothing_due_when_slot_is_far_away(seeded_config, fakes):
     assert any(u["slot_id"] == "2026-06-02-0400" for u in summary["evaluation"]["upcoming"])
 
 
+def test_skip_idle_does_not_record_empty_runs_but_records_real_work(seeded_config, fakes):
+    cfg = seeded_config
+    hist_path = cfg.state_dir / "history.json"
+    before = len(HistoryStore(hist_path).data["runs"])
+    busy = run_due(cfg, _logger(), publish=False, allow_offline=True, now=NOW, skip_idle=True)
+    assert len(busy["processed"]) == 1
+    assert len(HistoryStore(hist_path).data["runs"]) == before + 1
+    idle = run_due(cfg, _logger(), publish=False, allow_offline=True, now=NOW.replace(minute=55), skip_idle=True)
+    assert idle["processed"] == [] and idle["failed"] == []
+    assert len(HistoryStore(hist_path).data["runs"]) == before + 1, "idle poll must not churn history"
+
+
 def test_prepare_slot_is_idempotent_and_respects_user_choice(seeded_config, fakes):
     cfg = seeded_config
     res = prepare_slot(cfg, _logger(), slot_id=SLOT, allow_offline=True, now=NOW)

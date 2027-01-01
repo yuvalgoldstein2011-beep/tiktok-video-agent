@@ -209,6 +209,7 @@ def cmd_run_due(args: argparse.Namespace, config: Config) -> int:
             resume=not args.no_resume,
             allow_ai_review=not args.no_ai_review,
             concurrency=args.concurrency,
+            skip_idle=bool(getattr(args, "skip_idle", False)),
         )
     except PipelineError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
@@ -383,6 +384,7 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--no-resume", action="store_true", help="ignore work/<slot>/ checkpoints")
     r.add_argument("--no-ai-review", action="store_true", help="skip the Gemini visual review even if a key exists")
     r.add_argument("--concurrency", type=int, default=None, help="Remotion render concurrency")
+    r.add_argument("--skip-idle", action="store_true", help="do not append a run entry to history when nothing was due")
     r.add_argument("--json", action="store_true")
     r.set_defaults(func=cmd_run_due)
 

@@ -67,7 +67,7 @@ Remotion's default JPEG-frame → H.264 path produced full-range `yuvj420p`. Set
 - **TTS/timeline:** if speech cannot fit 80–90 s, all voices are bumped in +6 % steps (up to 4); persistent failure fails the slot before rendering.
 - **Render:** each attempt is isolated; crashed attempt (non-zero exit, missing/short file) retried up to `render.max_attempts`; both attempts failing raises `render_failed`.
 - **QC:** failed QC triggers one re-render; persistent failure records a `failed` video with QA report and never publishes.
-- **Buffer:** publish failure keeps the prepared video and its history record, marks the slot `failed` with `error_stage: publish`, and is retried on the next hourly run (budget permitting).
+- **Buffer:** publish failure keeps the prepared video record in history, marks the slot `failed` with `error_stage: publish`, and is retried on the next run that finds the slot due (budget permitting).
 - **Locking:** a stale lock (mtime older than `stale_seconds` or dead PID) is broken; the lock also protects history writes in CLI commands that mutate state.
 - **Idempotency:** repeated `run_due` calls with the same `now` do nothing after the first success; repeated publishes are prevented by status checks, the hash check of prepared files, and Buffer post verification.
 

@@ -16,7 +16,7 @@ Every frame, voice line, music note, caption, cut and camera move is generated f
 | Audio mastering | FFmpeg loudness normalisation to −14 LUFS |
 | Quality control | FFmpeg/ffprobe measurements + optional Gemini vision review |
 | Scheduling / publishing | Buffer official GraphQL + tus API (free plan) |
-| Automation | GitHub Actions (hourly check, daily slots) + committed history in `state/history.json` |
+| Automation | GitHub Actions (15-minute poll with cheap gate job, daily slots) + committed history in `state/history.json` |
 
 **Repository:** <https://github.com/yuvalgoldstein2011-beep/tiktok-video-agent> (public, branch `main`)
 
@@ -25,7 +25,7 @@ Every frame, voice line, music note, caption, cut and camera move is generated f
 ## How it works
 
 ```
-hourly cron (:07) ──► evaluate_slots(now, Asia/Jerusalem)
+every 15 min ──► gate: evaluate_slots(now, Asia/Jerusalem)
                         │  slots: YYYY-MM-DD-0400 and YYYY-MM-DD-1400
                         │  opens 240 min early · late guard 10 min · catch-up 120 min
                         ▼
@@ -43,7 +43,7 @@ hourly cron (:07) ──► evaluate_slots(now, Asia/Jerusalem)
                  verify post exists in Buffer, store post ID, mark slot scheduled
 ```
 
-A slot is **never published unless QC passes**. A failed slot is retried on the next hourly run up to `max_attempts_per_slot` (2). Prepared videos are kept and published later without re-rendering. A published/scheduled slot is never produced again.
+A slot is **never published unless QC passes**. A failed slot is retried on the next run that finds it due, up to `max_attempts_per_slot` (2). A prepared video whose file is still in the workspace (e.g. a dry run followed by a publish run on the same checkout) is published without re-rendering; on GitHub's ephemeral runners the render and the Buffer schedule always happen in the same job, and the final MP4 is uploaded as a workflow artifact for inspection. A published/scheduled slot is never produced again.
 
 ---
 
@@ -90,7 +90,7 @@ tiktok-video-agent/
 ├─ state/history.json          the permanent production history (tracked in git)
 └─ .github/workflows/
    ├─ ci.yml                   secret scan + pytest + TypeScript typecheck
-   ├─ autonomous.yml           hourly cron: produce & schedule due slots, commit history
+   ├─ autonomous.yml           15-minute poll: gate job + produce & schedule due slots, commit history
    └─ verify-live.yml          manual live key checks (Gemini, Buffer, Edge TTS; optional real publish)
 ```
 
@@ -165,9 +165,9 @@ Secrets (Settings → Secrets and variables → Actions):
 
 Workflows:
 
-- **`ci.yml`** — on push/PR: secret scan, 145 pytest tests, `tsc --noEmit`.
-- **`autonomous.yml`** — `cron: "7 * * * *"` (hourly at :07 UTC) plus manual dispatch. Installs ffmpeg, Python, Node, Remotion browser; runs `doctor`, `slots`, `run-due --publish` when `BUFFER_API_KEY` is present (otherwise dry-run), uploads `out/` + QA/log artifacts, and commits `state/history.json` back to `main`. The serialized concurrency group prevents overlapping runs; the file lock inside the job plus per-slot status checks make re-runs idempotent. The job fails visibly if `run-due` fails, but artifacts and history are still saved.
-- **`verify-live.yml`** — manual only. Read-only checks: `doctor --probe-tts`, one tiny Gemini JSON+embedding request, `test-buffer --json`. Optionally set `publish_slot` to run the real `prepare --slot … --publish --yes` path end-to-end.
+- **`ci.yml`** — on push/PR: secret scan, pytest suite, `tsc --noEmit`.
+- **`autonomous.yml`** — `cron: "*/15 * * * *"` plus manual dispatch. GitHub's cron triggers are best-effort and can be delayed by hours under load, so the workflow polls often but cheaply: a small **gate** job (checkout + Python deps + `evaluate_slots`, ~40 s) checks whether any slot is due, newly missed, or a scheduled post is pending reconciliation; only then does the **run** job start. The run job installs ffmpeg, Node and the Remotion browser, runs `doctor`, `slots`, `run-due --publish --skip-idle` when `BUFFER_API_KEY` is present (otherwise dry-run), uploads `out/` + QA/log artifacts, and commits `state/history.json` back to `main` only when it changed. The serialized concurrency group prevents overlapping runs; the file lock plus per-slot status checks make re-runs idempotent. The job fails visibly if `run-due` fails, but artifacts and history are still saved.
+- **`verify-live.yml`** — manual only, read-only by default: `doctor --probe-tts`, Gemini JSON+embedding probe, `story_probe` (one real `generate_story` call, no render/publish), `test-buffer --json`. Optional inputs: `dry_run_slot` renders + QCs a slot end-to-end in a sandboxed history without publishing; `publish_slot` runs the real `prepare --slot … --publish --yes` path end-to-end and commits the resulting history.
 
 No secrets are committed: `.env` is git-ignored, `.env.example` holds placeholders only, and `scripts/secret_scan.py` runs in CI and locally before pushes.
 
@@ -177,7 +177,7 @@ No secrets are committed: `.env` is git-ignored, `.env.example` holds placeholde
 
 All schedule logic uses Python's `zoneinfo.ZoneInfo("Asia/Jerusalem")` with the `tzdata` package (no hard-coded UTC offsets, DST-safe). A slot ID is the local wall-clock time, e.g. `2026-06-01-0400` or `2026-06-01-1400`.
 
-- **Prepare in advance:** a slot becomes due `lead_minutes` (240) before its local time. The first hourly run in that window renders the video and schedules it in Buffer for the exact slot instant (`dueAt` in UTC).
+- **Prepare in advance:** a slot becomes due `lead_minutes` (240) before its local time. The first poll that finds it due renders the video and schedules it in Buffer for the exact slot instant (`dueAt` in UTC).
 - **Too late to render?** If a run starts within `late_guard_minutes` (10) before the slot or after it, the video is produced and scheduled for `now + late_publish_offset_minutes` (4) rounded up to the next minute.
 - **Catch-up window:** a slot with no prepared video remains eligible for `late_catchup_minutes` (120) after its time; after that it is marked `missed`.
 - **No duplicates:** slots with a `prepared`/`scheduled`/`published` video are never produced again; at most `max_slots_per_run` (2) slots are processed per run; at most `max_attempts_per_slot` (2) failed attempts per slot.
@@ -220,7 +220,7 @@ Before any generation, and on every candidate, `OriginalityChecker` compares the
 - **Audio:** integrated loudness −17…−11 LUFS (target −14), true peak ≤ −0.5 dBTP.
 - **Timeline coverage:** every scene/line inside its bounds, captions within their scenes, end card at the end.
 - **AI visual review** (when `GEMINI_API_KEY` is set): sample frames + script go to Gemini for a structured critique; a failure triggers a re-render (max 2 render attempts) and is recorded.
-- A failed QC never reaches Buffer; the slot is marked failed and retried on the next hourly run within the attempt budget.
+- A failed QC never reaches Buffer; the slot is marked failed and retried on the next run that finds it due, within the attempt budget.
 
 ---
 
@@ -254,7 +254,7 @@ A real full render was also verified locally: 89.75 s, 1080×1920, 30 fps, H.264
 
 ## Operational notes & limits
 
-- GitHub Actions cron can start a few minutes late; the late guard and `now + 4 min` rule handle this. Render takes ~7 minutes on a 4-vCPU runner, well inside the 4-hour lead window.
+- GitHub Actions cron is best-effort and was observed to start hours late under load, which is why `autonomous.yml` polls every 15 minutes behind a ~40 s gate job. With the 4-hour lead window, the 10-minute late guard and the 2-hour catch-up window, a delayed trigger still produces and schedules the slot (late runs publish at `now + 4 min`). Render takes several minutes on a 4-vCPU runner, well inside the lead window. While GitHub's cron is delayed, a slot can also be produced on demand with `workflow_dispatch` on `autonomous.yml` (publish `auto`) or `verify-live.yml` (`publish_slot`).
 - TikTok's own review/moderation after Buffer hands off the post is outside the agent's control; the agent records Buffer's `scheduled`/`published` statuses.
 - The workflow needs `permissions: contents: write` (already set) to commit `state/history.json` using the built-in `GITHUB_TOKEN`; no PAT is needed at runtime.
 - The free Gemini tier has rate limits; the client retries with backoff, falls back to `gemini-3.5-flash-lite` / `gemini-flash-latest` on 404 or outage, and fails the slot cleanly (never publishes) if it cannot get an original, valid story. `GEMINI_MODEL` overrides the primary model. As of January 2027 the older `gemini-2.5-flash` / `gemini-2.5-flash-lite` models return 404 for new API keys, which is why `gemini-3.5-flash` is the default.

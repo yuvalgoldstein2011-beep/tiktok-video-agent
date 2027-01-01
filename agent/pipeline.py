@@ -821,8 +821,14 @@ def run_due(
     offline_candidates: list[dict[str, Any]] | None = None,
     allow_ai_review: bool = True,
     concurrency: int | None = None,
+    skip_idle: bool = False,
 ) -> dict[str, Any]:
-    """The autonomous entry point: evaluate slots, produce every due video, record everything."""
+    """The autonomous entry point: evaluate slots, produce every due video, record everything.
+
+    With `skip_idle=True` a run that finds nothing to do (no processed/failed/missed/reconciled slots)
+    does not append an entry to the history's `runs` log, so frequent polling schedules do not churn
+    the committed history file.
+    """
     now = (now or utc_now()).astimezone(UTC)
     run_id = f"run-{now.strftime('%Y%m%dT%H%M%SZ')}"
     started = time.time()
@@ -854,6 +860,7 @@ def run_due(
         except ValueError:
             tracking_since = None
         evaluation = evaluate_slots(now, config.settings, history.slots, publish=publish, tracking_since=tracking_since)
+        new_missed = 0
         for slot in evaluation["missed"]:
             rec = history.get_slot(slot["slot_id"])
             if rec is None or rec.get("status") != "missed":
@@ -865,6 +872,7 @@ def run_due(
                     missed_at=utc_now_iso(),
                     reason=slot["reason"],
                 )
+                new_missed += 1
             summary["missed"].append({"slot_id": slot["slot_id"], "reason": slot["reason"]})
             run_logger.warning("slot_missed", slot_id=slot["slot_id"], reason=slot["reason"])
 
@@ -888,17 +896,21 @@ def run_due(
         summary["finished_at"] = utc_now_iso()
         summary["seconds"] = round(time.time() - started, 1)
         summary["ok"] = not summary["failed"]
-        history.add_run({
-            "run_id": run_id,
-            "started_at": summary["started_at"],
-            "finished_at": summary["finished_at"],
-            "seconds": summary["seconds"],
-            "publish": bool(publish),
-            "processed": [{"slot_id": p["slot_id"], "status": p["status"], "video_id": p.get("video_id"), "buffer_post_id": p.get("buffer_post_id")} for p in summary["processed"]],
-            "failed": summary["failed"],
-            "missed": summary["missed"],
-        })
-        run_logger.info("run_done", processed=len(summary["processed"]), failed=len(summary["failed"]), missed=len(summary["missed"]), seconds=summary["seconds"])
+        # Slots that were already marked missed stay in evaluation["missed"] for a day; only a newly
+        # recorded miss counts as work, otherwise idle polls would still churn the history file.
+        did_work = bool(summary["processed"] or summary["failed"] or summary["reconciled"] or new_missed)
+        if did_work or not skip_idle:
+            history.add_run({
+                "run_id": run_id,
+                "started_at": summary["started_at"],
+                "finished_at": summary["finished_at"],
+                "seconds": summary["seconds"],
+                "publish": bool(publish),
+                "processed": [{"slot_id": p["slot_id"], "status": p["status"], "video_id": p.get("video_id"), "buffer_post_id": p.get("buffer_post_id")} for p in summary["processed"]],
+                "failed": summary["failed"],
+                "missed": summary["missed"],
+            })
+        run_logger.info("run_done", processed=len(summary["processed"]), failed=len(summary["failed"]), missed=len(summary["missed"]), seconds=summary["seconds"], idle=not did_work)
     summary["log_path"] = str(run_log_path)
     return summary
 

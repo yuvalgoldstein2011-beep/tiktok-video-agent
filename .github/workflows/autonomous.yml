@@ -1,13 +1,18 @@
 name: Autonomous TikTok Video Agent
 
-# Runs every hour at :07. The agent itself decides what is due:
+# Polls every 15 minutes because GitHub's cron triggers are best-effort and can be delayed
+# (sometimes by hours under load). The `gate` job is a tiny check that only starts the heavy
+# `run` job when something is actually due, pending reconciliation, or newly missed, so idle
+# polls cost almost nothing and never touch the committed history.
+#
+# The agent itself decides what is due:
 #   * 04:00 Asia/Jerusalem slot opens at 00:00 local (lead_minutes=240)
 #   * 14:00 Asia/Jerusalem slot opens at 10:00 local (lead_minutes=240)
 # A slot is rendered in advance and Buffer is asked to publish it exactly at slot time.
 # Re-running is idempotent: slots with a prepared/scheduled/published video are never redone.
 on:
   schedule:
-    - cron: "7 * * * *"
+    - cron: "*/15 * * * *"
   workflow_dispatch:
     inputs:
       publish:
@@ -36,7 +41,70 @@ env:
   BUFFER_ORGANIZATION_ID: ${{ secrets.BUFFER_ORGANIZATION_ID }}
 
 jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      needed: ${{ steps.check.outputs.needed }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt
+
+      - name: Is any slot due, newly missed, or pending reconciliation?
+        id: check
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "Manual dispatch: running the full job."
+            echo "needed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          NEEDED=$(python - <<'PY'
+          from datetime import datetime, timedelta
+          from agent.config import load_config
+          from agent.history import HistoryStore
+          from agent.scheduler import evaluate_slots, utc_now
+
+          cfg = load_config()
+          now = utc_now()
+          hist = HistoryStore(cfg.state_dir / "history.json")
+          try:
+              tracking = datetime.fromisoformat(str(hist.data.get("created_at", "")).replace("Z", "+00:00"))
+          except ValueError:
+              tracking = None
+          ev = evaluate_slots(now, cfg.settings, hist.slots, publish=True, tracking_since=tracking)
+          new_missed = [m for m in ev["missed"] if (hist.slots.get(m["slot_id"]) or {}).get("status") != "missed"]
+          reconcile = False
+          for v in hist.videos:
+              if v.get("status") == "scheduled" and v.get("buffer_post_id") and v.get("buffer_due_at_utc"):
+                  try:
+                      due = datetime.fromisoformat(str(v["buffer_due_at_utc"]).replace("Z", "+00:00"))
+                  except ValueError:
+                      continue
+                  if now - due > timedelta(minutes=15):
+                      reconcile = True
+                      break
+          due_ids = [s["slot_id"] for s in ev["due"]]
+          print("due=" + ",".join(due_ids) + f" new_missed={len(new_missed)} reconcile={reconcile}", file=__import__("sys").stderr)
+          print("true" if (due_ids or new_missed or reconcile) else "false")
+          PY
+          )
+          echo "needed=$NEEDED" >> "$GITHUB_OUTPUT"
+
   run:
+    needs: gate
+    if: ${{ needs.gate.outputs.needed == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 150
     steps:
@@ -100,7 +168,7 @@ jobs:
             EXTRA="--max-slots ${{ github.event.inputs.max_slots }}"
           fi
           set +e
-          python -m agent run-due $PUBLISH_FLAG $EXTRA --json > work/run-summary.json 2> work/run-stderr.log
+          python -m agent run-due $PUBLISH_FLAG $EXTRA --skip-idle --json > work/run-summary.json 2> work/run-stderr.log
           rc=$?
           set -e
           echo "---- run-due stdout ----"
