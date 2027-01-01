@@ -1,17 +1,17 @@
 {
  "schema_version": 1,
  "created_at": "2027-01-01T05:47:40Z",
- "updated_at": "2027-01-01T09:56:48Z",
+ "updated_at": "2027-01-01T12:26:27Z",
  "videos": [
   {
    "video_id": "2027-01-01-1400-4c42b09e",
    "slot_id": "2027-01-01-1400",
    "created_at": "2027-01-01T09:56:44Z",
-   "updated_at": "2027-01-01T09:56:48Z",
+   "updated_at": "2027-01-01T12:26:27Z",
    "scheduled_for_local": "2027-01-01T14:00:00+02:00",
    "scheduled_for_utc": "2027-01-01T12:00:00+00:00",
    "planned_due_at_utc": "2027-01-01T12:00:00+00:00",
-   "published_at": null,
+   "published_at": "2027-01-01T12:01:39.414Z",
    "title": "The Great British Tea Bag Heist",
    "logline": "A peaceful harbour tea break turns into a nationwide chase across laboratories and supermarkets for one single tea bag.",
    "summary": "You sit down on the pier for a simple mug of tea, but local pier official Gareth confiscates your rare tea bag. As Gareth escapes, scientist Dr Flint steals the bag for emergency molecular analysis in her secret laboratory. Retail manager Brenda then seizes it under store policy for high-street distribution, leading to corporate bureaucrat Nigel denying your appeal at head office. Finally, in a coastal cafe, you swap the tea bag for a rubber duck and return to the pier to enjoy your brew, landing right back where you started.",
@@ -4549,7 +4549,7 @@
    },
    "duration_seconds": 81.333,
    "frames": 2440,
-   "status": "scheduled",
+   "status": "published",
    "script_fingerprint": "d7f6ba17d344015009e99bbab8bd0b63c2408882af56c4d7f4621f6fd668beca",
    "semantic_fingerprint": "2402d3fb3834fbc3bbfa5dd61ec8f773608f63f7b90cd41968c8ff2006dcabfd",
    "embedding": [
@@ -7971,7 +7971,8 @@
      "videoCodec": "h264"
     }
    },
-   "publish_error": null
+   "publish_error": null,
+   "buffer_status": "sent"
   }
  ],
  "rejected": [
@@ -7993,7 +7994,7 @@
   "2027-01-01-1400": {
    "slot_id": "2027-01-01-1400",
    "attempts": 2,
-   "status": "scheduled",
+   "status": "published",
    "slot_local": "2027-01-01T14:00:00+02:00",
    "slot_utc": "2027-01-01T12:00:00+00:00",
    "scheduled_for_local": "2027-01-01T14:00:00+02:00",
@@ -8002,7 +8003,7 @@
    "started_at": "2027-01-01T09:31:06.834437+00:00",
    "error": null,
    "stage": "scheduled",
-   "updated_at": "2027-01-01T09:56:48Z",
+   "updated_at": "2027-01-01T12:26:27Z",
    "error_stage": "story",
    "video_id": "2027-01-01-1400-4c42b09e",
    "failed_at": "2027-01-01T08:22:52Z",
@@ -8011,7 +8012,8 @@
    "prepared_at": "2027-01-01T09:56:44Z",
    "buffer_post_id": "6b3778605871fb99d556842c",
    "publish_due_at_utc": "2027-01-01T12:00:00.000Z",
-   "scheduled_at": "2027-01-01T09:56:48Z"
+   "scheduled_at": "2027-01-01T09:56:48Z",
+   "published_at": "2027-01-01T12:01:39.414Z"
   }
  },
  "runs": [
@@ -8044,6 +8046,16 @@
      "buffer_post_id": "6b3778605871fb99d556842c"
     }
    ],
+   "failed": [],
+   "missed": []
+  },
+  {
+   "run_id": "run-20270101T122627Z",
+   "started_at": "2027-01-01T12:26:27.330377+00:00",
+   "finished_at": "2027-01-01T12:26:27Z",
+   "seconds": 0.3,
+   "publish": true,
+   "processed": [],
    "failed": [],
    "missed": []
   }
