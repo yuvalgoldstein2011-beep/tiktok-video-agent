@@ -68,6 +68,7 @@ jobs:
         run: |
           python - <<'PY'
           import json, sys
+          import requests
           from agent.config import load_config
           from agent.gemini_client import GeminiClient
           from agent.logging_utils import Logger
@@ -75,7 +76,25 @@ jobs:
           if not cfg.gemini_api_key:
               print("GEMINI_API_KEY is not configured.")
               sys.exit(1)
-          c = GeminiClient(cfg.gemini_api_key, model=cfg.gemini_model, logger=Logger(quiet=True))
+          # Which models does this key actually see? (free-tier keys can differ by region/date)
+          try:
+              r = requests.get(
+                  "https://generativelanguage.googleapis.com/v1beta/models",
+                  headers={"x-goog-api-key": cfg.gemini_api_key},
+                  timeout=30,
+              )
+              print("models list HTTP", r.status_code)
+              ms = r.json().get("models", []) if r.status_code == 200 else []
+              names = [m.get("name", "").split("/")[-1] for m in ms]
+              gen = [m["name"].split("/")[-1] for m in ms if "generateContent" in (m.get("supportedGenerationMethods") or [])]
+              emb = [m["name"].split("/")[-1] for m in ms if "embedContent" in (m.get("supportedGenerationMethods") or [])]
+              print("generateContent models:", ", ".join(gen[:60]))
+              print("embedContent models:", ", ".join(emb[:20]))
+              if r.status_code != 200:
+                  print("models list body:", r.text[:300])
+          except Exception as exc:
+              print("models list error:", type(exc).__name__, str(exc)[:200])
+          c = GeminiClient(cfg.gemini_api_key, model=cfg.gemini_model, logger=Logger(quiet=False))
           data = c.generate_json('Return JSON {"ok": true, "model": "gemini"}', temperature=0.0, max_tokens=64)
           print("Gemini responded:", json.dumps(data))
           vec = c.embed("a tiny test sentence")
