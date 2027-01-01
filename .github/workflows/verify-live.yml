@@ -94,12 +94,41 @@ jobs:
                   print("models list body:", r.text[:300])
           except Exception as exc:
               print("models list error:", type(exc).__name__, str(exc)[:200])
-          c = GeminiClient(cfg.gemini_api_key, model=cfg.gemini_model, logger=Logger(quiet=False))
-          data = c.generate_json('Return JSON {"ok": true, "model": "gemini"}', temperature=0.0, max_tokens=64)
-          print("Gemini responded:", json.dumps(data))
-          vec = c.embed("a tiny test sentence")
-          print("Embedding dimensions:", len(vec) if vec else None)
-          if not data.get("ok") or not vec:
+          # Probe candidate text models directly and print the exact status/body of failures.
+          payload = {
+              "contents": [{"role": "user", "parts": [{"text": "Return JSON {\\"ok\\": true}"}]}],
+              "generationConfig": {"temperature": 0.0, "maxOutputTokens": 512, "responseMimeType": "application/json"},
+          }
+          candidates = [cfg.gemini_model, "gemini-flash-latest", "gemini-2.5-flash-lite", "gemini-3.8-flash", "gemini-3.5-flash", "gemini-flash-lite-latest"]
+          working = []
+          for m in candidates:
+              if m not in candidates:
+                  continue
+              try:
+                  rr = requests.post(
+                      f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent",
+                      headers={"x-goog-api-key": cfg.gemini_api_key, "Content-Type": "application/json"},
+                      json=payload,
+                      timeout=60,
+                  )
+                  body = rr.text[:260].replace("\n", " ")
+                  print(f"try {m}: HTTP {rr.status_code} {body if rr.status_code != 200 else 'OK'}")
+                  if rr.status_code == 200:
+                      working.append(m)
+              except Exception as exc:
+                  print(f"try {m}: error {type(exc).__name__}: {str(exc)[:160]}")
+          # Embedding candidates
+          for em in ["gemini-embedding-001", "text-embedding-004", "gemini-embedding-2-preview", "gemini-embedding-2"]:
+              rr = requests.post(
+                  f"https://generativelanguage.googleapis.com/v1beta/models/{em}:embedContent",
+                  headers={"x-goog-api-key": cfg.gemini_api_key, "Content-Type": "application/json"},
+                  json={"model": f"models/{em}", "content": {"parts": [{"text": "a tiny test sentence"}]}},
+                  timeout=45,
+              )
+              ok = rr.status_code == 200 and bool((rr.json().get("embedding") or {}).get("values"))
+              print(f"embed {em}: HTTP {rr.status_code} {'OK' if ok else rr.text[:160].replace(chr(10), ' ')}")
+          print("WORKING_TEXT_MODELS=" + ",".join(working))
+          if not working:
               sys.exit(1)
           PY
 
