@@ -11,6 +11,10 @@ on:
         description: "Optional: slot id (YYYY-MM-DD-HHMM) to render and schedule for REAL via Buffer"
         type: string
         default: ""
+      dry_run_slot:
+        description: "Optional: slot id to render end-to-end and QC WITHOUT publishing (sandboxed history; does not consume the real slot)"
+        type: string
+        default: ""
       probe_tts:
         description: "Also synthesize a test sentence with Edge TTS"
         type: boolean
@@ -39,7 +43,7 @@ env:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
 
@@ -143,8 +147,36 @@ jobs:
         run: python -m agent test-buffer --json
 
       - name: Ensure Remotion headless browser
-        if: ${{ github.event.inputs.publish_slot != '' }}
+        if: ${{ github.event.inputs.publish_slot != '' || github.event.inputs.dry_run_slot != '' }}
         run: npx remotion browser ensure
+
+      - name: Dry-run pipeline probe (real story + render + QC, NO publish, real history untouched)
+        if: ${{ github.event.inputs.dry_run_slot != '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          SLOT="${{ github.event.inputs.dry_run_slot }}"
+          mkdir -p work
+          cp state/history.json /tmp/history.real.json
+          python - <<'PY'
+          import json
+          from datetime import datetime, timezone
+          now = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+          data = {"schema_version": 1, "created_at": now, "updated_at": now, "videos": [], "rejected": [], "slots": {}, "runs": []}
+          open("state/history.json", "w", encoding="utf-8", newline="\n").write(json.dumps(data, ensure_ascii=False, indent=1) + "\n")
+          print("sandboxed history created_at =", now)
+          PY
+          set +e
+          python -m agent prepare --slot "$SLOT" --json > work/dry-run-summary.json 2> work/dry-run-stderr.log
+          rc=$?
+          set -e
+          echo "---- dry-run stdout ----"
+          cat work/dry-run-summary.json || true
+          echo "---- dry-run stderr (tail) ----"
+          tail -n 100 work/dry-run-stderr.log || true
+          cp /tmp/history.real.json state/history.json
+          echo "real history restored"
+          exit $rc
 
       - name: Real publish path for one slot (only when publish_slot is set)
         if: ${{ github.event.inputs.publish_slot != '' }}
@@ -184,7 +216,11 @@ jobs:
           retention-days: 3
           path: |
             out/
+            work/dry-run-summary.json
+            work/dry-run-stderr.log
             work/*/run.log
             work/*/qa.json
             work/*/contact_sheet.png
+            work/*/story.json
+            work/*/timeline.json
             work/*/buffer-result.json
