@@ -1,0 +1,112 @@
+name: Verify live credentials
+
+# Manual, read-only checks by default: validates the Gemini key and the Buffer key,
+# lists Buffer organizations/TikTok channels and Edge TTS. Creates no posts and no spend.
+# Optionally, with publish_slot set, runs the real end-to-end publish path for one slot:
+#   prepare --slot <publish_slot> --publish --yes  (renders and schedules a REAL TikTok post)
+on:
+  workflow_dispatch:
+    inputs:
+      publish_slot:
+        description: "Optional: slot id (YYYY-MM-DD-HHMM) to render and schedule for REAL via Buffer"
+        type: string
+        default: ""
+      probe_tts:
+        description: "Also synthesize a test sentence with Edge TTS"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tiktok-video-agent-verify
+  cancel-in-progress: false
+
+env:
+  PYTHONUNBUFFERED: "1"
+  TZ: Asia/Jerusalem
+  GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+  BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY }}
+  BUFFER_CHANNEL_ID: ${{ secrets.BUFFER_CHANNEL_ID }}
+  BUFFER_ORGANIZATION_ID: ${{ secrets.BUFFER_ORGANIZATION_ID }}
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+          npm ci --no-audit --no-fund
+
+      - name: Doctor + live Edge TTS probe
+        run: python -m agent doctor --probe-tts
+
+      - name: Live Gemini probe (one tiny JSON request, free tier)
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json, sys
+          from agent.config import load_config
+          from agent.gemini_client import GeminiClient
+          from agent.logging_utils import Logger
+          cfg = load_config()
+          if not cfg.gemini_api_key:
+              print("GEMINI_API_KEY is not configured.")
+              sys.exit(1)
+          c = GeminiClient(cfg.gemini_api_key, model=cfg.gemini_model, logger=Logger(quiet=True))
+          data = c.generate_json('Return JSON {"ok": true, "model": "gemini"}', temperature=0.0, max_tokens=64)
+          print("Gemini responded:", json.dumps(data))
+          vec = c.embed("a tiny test sentence")
+          print("Embedding dimensions:", len(vec) if vec else None)
+          if not data.get("ok") or not vec:
+              sys.exit(1)
+          PY
+
+      - name: Buffer read-only check (organizations + channels, no posts)
+        run: python -m agent test-buffer --json
+
+      - name: Ensure Remotion headless browser
+        if: ${{ github.event.inputs.publish_slot != '' }}
+        run: npx remotion browser ensure
+
+      - name: Real publish path for one slot (only when publish_slot is set)
+        if: ${{ github.event.inputs.publish_slot != '' }}
+        shell: bash
+        run: |
+          python -m agent prepare --slot "${{ github.event.inputs.publish_slot }}" --publish --yes --json
+
+      - name: Upload verification artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: verify-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: warn
+          retention-days: 3
+          path: |
+            out/
+            work/*/run.log
+            work/*/qa.json
+            work/*/contact_sheet.png
+            work/*/buffer-result.json

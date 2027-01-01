@@ -1,0 +1,161 @@
+name: Autonomous TikTok Video Agent
+
+# Runs every hour at :07. The agent itself decides what is due:
+#   * 04:00 Asia/Jerusalem slot opens at 00:00 local (lead_minutes=240)
+#   * 14:00 Asia/Jerusalem slot opens at 10:00 local (lead_minutes=240)
+# A slot is rendered in advance and Buffer is asked to publish it exactly at slot time.
+# Re-running is idempotent: slots with a prepared/scheduled/published video are never redone.
+on:
+  schedule:
+    - cron: "7 * * * *"
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish with Buffer? auto = publish when BUFFER_API_KEY is configured"
+        type: choice
+        default: auto
+        options: [auto, "true", "false"]
+      max_slots:
+        description: "Max slots to process in this run (blank = settings default)"
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: tiktok-video-agent-autonomous
+  cancel-in-progress: false
+
+env:
+  PYTHONUNBUFFERED: "1"
+  TZ: Asia/Jerusalem
+  GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+  BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY }}
+  BUFFER_CHANNEL_ID: ${{ secrets.BUFFER_CHANNEL_ID }}
+  BUFFER_ORGANIZATION_ID: ${{ secrets.BUFFER_ORGANIZATION_ID }}
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt
+
+      - name: Install Node dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Ensure Remotion headless browser
+        run: npx remotion browser ensure
+
+      - name: Doctor (tools, timezone, history, credential presence)
+        run: python -m agent doctor
+
+      - name: Show schedule slots
+        run: python -m agent slots --publish
+
+      - name: Run due slots
+        id: agent
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -u
+          mkdir -p work
+          PUBLISH_FLAG="--publish"
+          if [ -z "${BUFFER_API_KEY:-}" ]; then
+            PUBLISH_FLAG=""
+            echo "BUFFER_API_KEY is not configured: running in dry-run mode."
+          fi
+          if [ "${{ github.event.inputs.publish || 'auto' }}" = "false" ]; then
+            PUBLISH_FLAG=""
+            echo "Manual dispatch requested publish=false: running in dry-run mode."
+          fi
+          EXTRA=""
+          if [ -n "${{ github.event.inputs.max_slots || '' }}" ]; then
+            EXTRA="--max-slots ${{ github.event.inputs.max_slots }}"
+          fi
+          set +e
+          python -m agent run-due $PUBLISH_FLAG $EXTRA --json > work/run-summary.json 2> work/run-stderr.log
+          rc=$?
+          set -e
+          echo "---- run-due stdout ----"
+          cat work/run-summary.json || true
+          echo "---- run-due stderr (tail) ----"
+          tail -n 80 work/run-stderr.log || true
+          echo "run_exit_code=$rc" >> "$GITHUB_OUTPUT"
+          echo "Run finished with exit code $rc"
+          exit 0
+
+      - name: Upload run artifacts (videos, QA reports, logs)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tiktok-run-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: warn
+          retention-days: 7
+          path: |
+            out/
+            work/run-summary.json
+            work/run-stderr.log
+            work/runs/
+            work/*/run.log
+            work/*/qa.json
+            work/*/contact_sheet.png
+            work/*/story.json
+            work/*/timeline.json
+            work/*/captions.srt
+            work/*/render-props.json
+
+      - name: Persist history back to the repository
+        if: always()
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add state/history.json
+          if git diff --cached --quiet; then
+            echo "No history changes to commit."
+            exit 0
+          fi
+          git commit -m "chore(state): record run ${{ github.run_id }}"
+          for attempt in 1 2 3; do
+            if git push origin HEAD:main; then
+              echo "History pushed."
+              exit 0
+            fi
+            echo "Push attempt $attempt failed; rebasing on latest main..."
+            git pull --rebase origin main || true
+          done
+          echo "ERROR: could not push state/history.json"
+          exit 1
+
+      - name: Fail the job if the run failed
+        if: always() && steps.agent.outputs.run_exit_code != '0'
+        run: |
+          echo "The agent run exited with code ${{ steps.agent.outputs.run_exit_code }}."
+          exit 1

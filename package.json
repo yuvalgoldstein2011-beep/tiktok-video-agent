@@ -1,0 +1,33 @@
+{
+  "name": "tiktok-video-agent",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Fully autonomous, zero-cost AI TikTok video agent: Gemini stories, procedural Three.js chibi 3D animation, Edge TTS voices, Remotion rendering and Buffer scheduling.",
+  "scripts": {
+    "studio": "remotion studio src/index.ts",
+    "render": "remotion render src/index.ts ChibiVideo out/video.mp4 --props=work/render-props.json --concurrency=4 --gl=swangle --codec=h264 --audio-codec=aac --crf=18 --pixel-format=yuv420p --color-space=bt709 --jpeg-quality=95",
+    "render:smoke": "remotion render src/index.ts ChibiSmoke out/smoke.mp4 --concurrency=2 --gl=swangle --codec=h264 --audio-codec=aac --crf=20 --pixel-format=yuv420p",
+    "still": "remotion still src/index.ts ChibiVideo preview/frame.png --props=work/render-props.json --gl=swangle --frame=120",
+    "typecheck": "tsc --noEmit",
+    "music": "node scripts/synth_music.mjs",
+    "test:py": ".venv/Scripts/python.exe -m pytest -q"
+  },
+  "dependencies": {
+    "@fontsource/baloo-2": "^6.0.2",
+    "@fontsource/montserrat": "^6.0.2",
+    "@react-three/fiber": "^9.8.2",
+    "@remotion/cli": "4.0.553",
+    "@remotion/three": "4.0.553",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "remotion": "4.0.553",
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@types/three": "^0.188.0",
+    "typescript": "^5.9.3"
+  }
+}

@@ -1,0 +1,62 @@
+{
+  "id": "chibi_absurd_pov",
+  "name": "Chibi Absurd Second-Person POV",
+  "source_reference": "Reference video supplied by the owner (Download(1).mp4, 171.9 s, 576x1024, 30 fps). Analysed frame-by-frame for style only; no frames, audio, characters, lines or story beats are reused.",
+  "summary": "A deadpan second-person British comedy short in which an ordinary situation escalates into surreal chaos, told with toy-like chibi 3D characters, saturated storybook sets, snappy close-up reaction shots and bold outlined captions.",
+  "visual_language": {
+    "characters": [
+      "Oversized round heads (roughly half the total body height) on small, plump bodies with stubby limbs and mitten-like hands",
+      "Large glossy eyes: bright white sclera, dark plum/violet iris, tiny white starlight catchlights; occasionally pink eyeshadow or round glasses",
+      "Thick sculpted eyebrows (ribbed capsule-like segments) that carry most of the expression",
+      "Small round button nose, simple dark oval mouth that opens wide for shock and speech",
+      "Hair built from chunky procedural shapes: rows of ribbed dreadlocks, smooth pudding-bowl crops, white sculpted pompadour/bun, side-part quiff",
+      "Distinct outfits with clear silhouettes: bright orange hoodie with white drawstrings, navy suit with white shirt and red tie, dark cassock with white collar and gold trim"
+    ],
+    "materials_and_lighting": [
+      "Soft clay / matte-vinyl surfaces with gentle specular sheen and no harsh photo-realism",
+      "Warm soft key light, cool fill and rim light, visible soft contact shadows",
+      "Saturated candy palette: burgundy, gold, royal blue, coral orange, teal, magenta, sky blue"
+    ],
+    "environments": [
+      "Hand-built toy sets packed with readable props: stained-glass windows with gold circle-and-cross motifs, wooden pews and red carpet; racetrack with checkered finish line, red/white kerbs, stadium seats; bright blue sky with capsule-shaped clouds and cone trees",
+      "Every scene has foreground, midground and background layers plus depth fog/backdrop so the camera always has parallax",
+      "Environmental motion: flickering candles, drifting clouds, pulsing screens, steam, bubbles, swaying lamps"
+    ],
+    "camera_and_editing": [
+      "Fast cutting: roughly 1.5-2.5 s per camera set-up; 2-3 set-ups per story beat",
+      "Mix of wide establishing shots, 3/4 medium shots, low-angle hero looks, overhead/table-top shots, orbiting moves and extreme close-up reaction shots",
+      "Slow push-ins and subtle hand-held drift inside each shot; hard cuts between shots with an occasional 3-frame flash/zoom punch",
+      "No static slideshows: the camera or the characters are always moving"
+    ],
+    "captions": [
+      "Bold geometric extra-bold sans-serif (Montserrat ExtraBold) in sentence case, centred in the lower third",
+      "Thick black outline with soft drop shadow; white text with key punchline words highlighted in warm yellow (#FFD60A)",
+      "Short 1-6 word phrases that pop in with the spoken line and change word-by-word with the voice",
+      "No platform watermarks or borrowed branding; clean original end card with AI disclosure"
+    ],
+    "audio": [
+      "British English narration (en-GB-RyanNeural, rate about +6%) with distinct British/Irish voices for other characters",
+      "Punchy, playful, sample-free original score with plucky mallets, bass and light drums; ducked under dialogue",
+      "Cartoon whooshes, pops and sparkles on cuts and punchlines; loudness around -14 LUFS"
+    ]
+  },
+  "story_formula": {
+    "pov": "Second person, present tense: 'You are at...' The protagonist ('You') is visible on screen as the narrator's avatar.",
+    "voice": "Short deadpan sentences (3-9 words), British understatement ('mate', 'love', 'right', 'brilliant'), rapid escalation, zero profanity or graphic violence.",
+    "structure": [
+      "0-8 s: ordinary opening hook with a tiny problem",
+      "8-45 s: escalation through 3+ absurd locations or complications; new characters arrive with their own agendas",
+      "45-70 s: surreal peak (tribunal, bake-off, chase, ceremony) with a confident twist",
+      "70-88 s: circular punchline that calls back to the opening image or line",
+      "Last 2 s: clean animated end card"
+    ],
+    "target_words": "210-230 spoken words for 80-90 seconds",
+    "originality": "Every video needs a new premise, title, character names, locations, jokes and punchlines. Never repeat a previous premise or a merely re-skinned version of it."
+  },
+  "production_constraints": [
+    "Every visual is generated procedurally in code with React Three Fiber (Three.js) inside Remotion; no stock footage, image slideshows, downloaded models or pre-rendered scenes",
+    "Characters, rigs, faces, hair, clothes, props, worlds, lights, cameras and animation are all built in src/three/*",
+    "Audio is synthesized from scratch: Edge TTS voices plus a Node-written original score and SFX",
+    "Output: 1080x1920, 30 fps, H.264 + AAC, 80-90 s, MP4"
+  ]
+}

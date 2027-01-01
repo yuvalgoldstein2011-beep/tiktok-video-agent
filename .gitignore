@@ -1,0 +1,54 @@
+# --- secrets / local configuration (never commit) ---
+.env
+.env.*
+!.env.example
+*.pem
+*.p12
+*.key
+*.keystore
+
+# --- Python ---
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+
+# --- Node / Remotion ---
+node_modules/
+.cache/
+.remotion/
+*.tsbuildinfo
+
+# --- generated media, renders, checkpoints, previews ---
+work/
+out/
+preview/
+public/audio/
+*.mp4
+*.mov
+*.webm
+*.wav
+*.mp3
+*.m4a
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.ass
+*.srt
+
+# keep the tracked history database JSON (state/history.json) despite the rules above
+!state/history.json
+
+# --- logs / editors / OS ---
+*.log
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
+opencode.json

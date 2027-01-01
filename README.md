@@ -1,0 +1,260 @@
+# TikTok Video Agent
+
+A fully autonomous, **$0-cost** AI agent that produces and schedules an original 80–90 second chibi-style 3D TikTok video every day at **04:00** and **14:00 Asia/Jerusalem** — with no paid APIs, no paid plans, no paid hosting, and no stock footage.
+
+Every frame, voice line, music note, caption, cut and camera move is generated from code and original text:
+
+| Stage | Tool (all free) |
+| --- | --- |
+| Story, script, characters, scenes, caption, hashtags | Google Gemini API free tier (`gemini-2.5-flash` + `gemini-embedding-001`) |
+| Originality check (script / concept / semantic) | Pure Python + Gemini embeddings |
+| Voices (British narrator + distinct voice per character) | Microsoft Edge TTS via `edge-tts` (free, no key) |
+| Word-level subtitle timings | Edge TTS `WordBoundary` events |
+| Music + sound effects | Procedural synthesis in `scripts/synth_music.mjs` (Node, no samples) |
+| 3D characters, environments, props, animation | React Three Fiber / Three.js inside Remotion (all procedural) |
+| Video render | Remotion 4 → H.264 + AAC MP4, 1080×1920, 30 fps, BT.709 `yuv420p` |
+| Audio mastering | FFmpeg loudness normalisation to −14 LUFS |
+| Quality control | FFmpeg/ffprobe measurements + optional Gemini vision review |
+| Scheduling / publishing | Buffer official GraphQL + tus API (free plan) |
+| Automation | GitHub Actions (hourly check, daily slots) + committed history in `state/history.json` |
+
+**Repository:** <https://github.com/yuvalgoldstein2011-beep/tiktok-video-agent> (public, branch `main`)
+
+---
+
+## How it works
+
+```
+hourly cron (:07) ──► evaluate_slots(now, Asia/Jerusalem)
+                        │  slots: YYYY-MM-DD-0400 and YYYY-MM-DD-1400
+                        │  opens 240 min early · late guard 10 min · catch-up 120 min
+                        ▼
+              for each due slot (idempotent, file-locked)
+  1. story       Gemini JSON → schema validation → originality gate (script + concept + embedding)
+                 reject → feedback & regenerate (max 5) · never reuses a previous premise
+  2. tts         Edge TTS per line, narrator en-GB-RyanNeural +6 %, unique voice per character
+                 auto pacing bumps (+6 % steps) until the story fits 80–90 s
+  3. timeline    frame-accurate scenes/shots/lines/captions + subtitle cues
+  4. audio       procedural music + SFX → ducked mix → loudnorm −14 LUFS, −1 dBTP → master.wav
+  5. render      Remotion (Three.js/WebGL via swangle) → final.mp4
+  6. QC          ffprobe/ffmpeg gates + Gemini visual review → retry render once if failed
+  7. history     record video, fingerprints, files, QA, status in state/history.json
+  8. publish     Buffer: create post (tus upload → poll asset → createPost with dueAt UTC)
+                 verify post exists in Buffer, store post ID, mark slot scheduled
+```
+
+A slot is **never published unless QC passes**. A failed slot is retried on the next hourly run up to `max_attempts_per_slot` (2). Prepared videos are kept and published later without re-rendering. A published/scheduled slot is never produced again.
+
+---
+
+## Repository layout
+
+```
+tiktok-video-agent/
+├─ agent/                      Python agent (one module per responsibility)
+│  ├─ config.py                settings.json + environment (+ git-ignored .env)
+│  ├─ scheduler.py             Asia/Jerusalem slots via zoneinfo, DST-safe
+│  ├─ history.py               permanent history DB (state/history.json), atomic writes
+│  ├─ story_schema.py          story JSON schema validation + normalisation
+│  ├─ originality.py           exact / script / concept / embedding similarity gates
+│  ├─ gemini_client.py         Gemini REST client (free tier), model fallback, embeddings
+│  ├─ story_generator.py       prompts, validation loop, originality loop, offline fallback opt-in
+│  ├─ story_bank.py            one deterministic offline test story (200+ words)
+│  ├─ characters.py            character casting, distinct outfits/hair/voices
+│  ├─ tts.py                   Edge TTS synthesis + word boundary capture
+│  ├─ timeline.py              duration fitting, scene/line frames, camera shots, captions
+│  ├─ subtitles.py             SRT + styled ASS sidecars from the exact caption cues
+│  ├─ audio_mix.py             procedural music, ducking, loudness mastering
+│  ├─ media.py                 ffmpeg/ffprobe helpers, black/freeze/audio detection
+│  ├─ validate.py              pre-publish QC gates (+ AI visual review)
+│  ├─ buffer_client.py         Buffer GraphQL + tus upload + post verification
+│  ├─ pipeline.py              orchestration: run_slot / run_due / prepare_slot / reconcile
+│  ├─ lock.py                  single-run file lock + slot idempotency
+│  └─ cli.py                   doctor · status · slots · run-due · prepare · test-buffer · validate
+├─ src/                        Remotion + React Three Fiber renderer
+│  ├─ ChibiVideo.tsx · Captions.tsx · Overlays.tsx · EndCard.tsx · shots.ts · theme.ts
+│  ├─ three/ChibiCharacter.tsx procedural chibi rigs (eyes, blink, lipsync, brows, arms, hair, outfit)
+│  ├─ three/environments.tsx   10 procedural 3D sets (office, church, cafe, lab, supermarket, gym,
+│  │                           street, harbour, kitchen, theatre)
+│  ├─ three/Props.tsx          20 procedural props
+│  ├─ three/Stage.tsx          scene graph, lighting, shadows, camera direction
+│  └─ three/camera.ts          shot presets, pans, push-ins, orbit, handheld drift
+├─ scripts/
+│  ├─ synth_music.mjs          original procedural score + SFX (no samples)
+│  └─ secret_scan.py           pre-push secret scanner (CI gate)
+├─ config/settings.json        all tunables (slots, durations, thresholds, models)
+├─ config/style-catalog.json   the chibi_absurd_pov style bible + story formula
+├─ tests/                      145 pytest tests (unit + integration + fake-network e2e)
+├─ docs/architecture.md        internals, data flow, history schema, failure handling
+├─ docs/reference-style.md     visual/audio style guide derived from the reference video
+├─ state/history.json          the permanent production history (tracked in git)
+└─ .github/workflows/
+   ├─ ci.yml                   secret scan + pytest + TypeScript typecheck
+   ├─ autonomous.yml           hourly cron: produce & schedule due slots, commit history
+   └─ verify-live.yml          manual live key checks (Gemini, Buffer, Edge TTS; optional real publish)
+```
+
+---
+
+## Local setup
+
+Requirements: Python 3.10+ (3.12 recommended), Node.js 20+ (22 recommended), FFmpeg + ffprobe on `PATH`.
+
+```bash
+python -m venv .venv
+# Windows: .venv\Scripts\python.exe   ·  macOS/Linux: .venv/bin/python
+.venv/Scripts/python.exe -m pip install -r requirements-dev.txt
+npm ci
+npx remotion browser ensure
+
+cp .env.example .env      # then fill in real keys (or leave blank for offline dry runs)
+```
+
+Check the installation:
+
+```bash
+python -m agent doctor --probe-tts
+python -m agent slots --publish
+```
+
+Useful commands:
+
+```bash
+# dry run: produce every due slot, never touches Buffer
+python -m agent run-due --allow-offline --now 2026-06-01T10:00:00+03:00
+
+# produce + schedule for real (Buffer key required; pipeline gates on QC)
+python -m agent run-due --publish
+
+# produce one specific slot now (dry-run unless --publish --yes)
+python -m agent prepare --slot 2026-06-01-1400
+
+# verify Buffer credentials & list your TikTok channel (creates nothing)
+python -m agent test-buffer --json
+
+# schedule a REAL test post from an existing rendered file
+python -m agent test-buffer --upload out/2026-06-01-1400/final.mp4 \
+  --due 2026-06-01T14:00:00+03:00 --text "Test post" --yes
+
+# inspect history and integrity
+python -m agent status
+
+# QC an existing file
+python -m agent validate out/2026-06-01-1400/final.mp4 --timeline work/2026-06-01-1400/timeline.json
+
+# tests
+python -m pytest -q
+python scripts/secret_scan.py --root .
+npm run typecheck
+```
+
+> `--allow-offline` uses the single deterministic offline test story. It exists for local tests/dry runs only and is **off by default** (also off in the workflows). Real episodes always come from Gemini.
+
+---
+
+## GitHub Actions configuration
+
+Secrets (Settings → Secrets and variables → Actions):
+
+| Secret | Required | Purpose |
+| --- | --- | --- |
+| `GEMINI_API_KEY` | yes | free-tier key from <https://aistudio.google.com/apikey> |
+| `BUFFER_API_KEY` | yes for publishing | Buffer personal API key, scopes `assets:read`, `assets:write`, `posts:write` (<https://publish.buffer.com/settings/api>) |
+| `BUFFER_CHANNEL_ID` | recommended | TikTok channel id in Buffer (shown by `test-buffer`); if blank the first TikTok channel is used |
+| `BUFFER_ORGANIZATION_ID` | optional | discovered automatically from the key when blank |
+
+Workflows:
+
+- **`ci.yml`** — on push/PR: secret scan, 145 pytest tests, `tsc --noEmit`.
+- **`autonomous.yml`** — `cron: "7 * * * *"` (hourly at :07 UTC) plus manual dispatch. Installs ffmpeg, Python, Node, Remotion browser; runs `doctor`, `slots`, `run-due --publish` when `BUFFER_API_KEY` is present (otherwise dry-run), uploads `out/` + QA/log artifacts, and commits `state/history.json` back to `main`. The serialized concurrency group prevents overlapping runs; the file lock inside the job plus per-slot status checks make re-runs idempotent. The job fails visibly if `run-due` fails, but artifacts and history are still saved.
+- **`verify-live.yml`** — manual only. Read-only checks: `doctor --probe-tts`, one tiny Gemini JSON+embedding request, `test-buffer --json`. Optionally set `publish_slot` to run the real `prepare --slot … --publish --yes` path end-to-end.
+
+No secrets are committed: `.env` is git-ignored, `.env.example` holds placeholders only, and `scripts/secret_scan.py` runs in CI and locally before pushes.
+
+---
+
+## Scheduling & timezone behaviour
+
+All schedule logic uses Python's `zoneinfo.ZoneInfo("Asia/Jerusalem")` with the `tzdata` package (no hard-coded UTC offsets, DST-safe). A slot ID is the local wall-clock time, e.g. `2026-06-01-0400` or `2026-06-01-1400`.
+
+- **Prepare in advance:** a slot becomes due `lead_minutes` (240) before its local time. The first hourly run in that window renders the video and schedules it in Buffer for the exact slot instant (`dueAt` in UTC).
+- **Too late to render?** If a run starts within `late_guard_minutes` (10) before the slot or after it, the video is produced and scheduled for `now + late_publish_offset_minutes` (4) rounded up to the next minute.
+- **Catch-up window:** a slot with no prepared video remains eligible for `late_catchup_minutes` (120) after its time; after that it is marked `missed`.
+- **No duplicates:** slots with a `prepared`/`scheduled`/`published` video are never produced again; at most `max_slots_per_run` (2) slots are processed per run; at most `max_attempts_per_slot` (2) failed attempts per slot.
+- **Reconciliation:** scheduled posts whose due time has passed are polled in Buffer; when Buffer reports `sent`/`published`, the video and slot become `published` with `published_at`.
+- **New-history guard:** slots that ended before the history database was first created are ignored, so a fresh install does not back-fill old slots.
+
+---
+
+## History database (`state/history.json`)
+
+A single JSON document, committed by the workflow after every run (never stored only in ephemeral runner storage):
+
+```jsonc
+{
+  "schema_version": 1,
+  "created_at": "…", "updated_at": "…",
+  "videos": [ /* every prepared / scheduled / published / failed attempt */ ],
+  "rejected": [ /* story candidates rejected before/at validation */ ],
+  "slots": { "2026-06-01-1400": { "status": "scheduled", "attempts": 1, … } },
+  "runs": [ /* last 200 run summaries */ ]
+}
+```
+
+Per-video fields: `video_id`, `slot_id`, `created_at`, `updated_at`, `scheduled_for_local`, `scheduled_for_utc`, `title`, `logline`, `summary`, `setting`, `visual_concept`, `concept`, `concept_terms`, `script` (full structured story), `script_text`, `characters`, `scenes`, `caption`, `hashtags`, `publish_text`, `story_source`, `word_count`, `file_hash` (SHA-256), `file_size_bytes`, `video_path`, `artifacts`, `duration_seconds`, `frames`, `status`, `script_fingerprint`, `semantic_fingerprint`, `embedding`, `originality`, `audio`, `tts`, `render`, `qa`, `timings`, `buffer_post_id`, `buffer_asset_id`, `buffer_channel_id`, `buffer_due_at_utc`, `buffer_verified`, `published_at`, `error`.
+
+Statuses: `prepared` → `scheduled` → `published`; failures recorded as `failed` (video attempts and slots) and `rejected` (story candidates). History is append-only: videos and rejected entries are never deleted; writes are atomic (`tmp` + `fsync` + `os.replace`); `python -m agent status` and `doctor` run `history.verify()` to report any integrity problems. A failed render/QC attempt is itself kept as a `failed` video, and its script/fingerprints block the same story from being regenerated later.
+
+### Originality gate
+
+Before any generation, and on every candidate, `OriginalityChecker` compares the new story with all previous videos on four levels: exact script fingerprint, token/sequence script similarity (threshold 0.62), concept similarity from environment sequences/cast/props (0.55), and Gemini embedding cosine similarity (0.86). Failed candidates are sent back to Gemini as feedback and regenerated (up to 5 attempts); captions are also checked for duplicates.
+
+---
+
+## Quality control gates (all must pass before publishing)
+
+- **Container/streams:** 1080×1920, 30 fps, H.264 High, AAC LC 48 kHz stereo, `pix_fmt=yuv420p`, `color_range=tv`, `color_space/transfer/primaries=bt709`.
+- **Duration contract:** 80–90 s, A/V duration match ≤ 0.25 s.
+- **Full decode:** whole file decodes without errors.
+- **Frames:** no black segments ≥ 0.15 s (excluding the 2 s end card), no frozen video ≥ 2.5 s.
+- **Audio:** integrated loudness −17…−11 LUFS (target −14), true peak ≤ −0.5 dBTP.
+- **Timeline coverage:** every scene/line inside its bounds, captions within their scenes, end card at the end.
+- **AI visual review** (when `GEMINI_API_KEY` is set): sample frames + script go to Gemini for a structured critique; a failure triggers a re-render (max 2 render attempts) and is recorded.
+- A failed QC never reaches Buffer; the slot is marked failed and retried on the next hourly run within the attempt budget.
+
+---
+
+## Buffer API integration
+
+`agent/buffer_client.py` uses the official Buffer API:
+
+- GraphQL `POST https://api.buffer.com` with `Authorization: Bearer $BUFFER_API_KEY` — `account { organizations { id name } }`, `channels(input: {organizationId})`.
+- Upload: single tus `POST https://uploads.buffer.com/uploads` (≤ 100 MB) with `Upload-Length`, `Upload-Metadata` and the file bytes; then polls `assets` until `ready`.
+- Schedule: `createPost` mutation with `channelId`, `text`, `schedulingType: automatic`, `mode: customScheduled`, `dueAt` (UTC instant from the Israel-time slot), `assets[0].video.id`, `assets[0].thumbnailOffset`.
+- Verify: the created post is read back via `posts(input: organizationId)` before the result is accepted; `buffer_post_id`, due time and verification flag are stored in history.
+- Errors: 429 honours `Retry-After`; 5xx/network are retried with exponential backoff; 401/403 fail fast with a clear scope message; 413/415 are permanent request errors. Secrets are redacted from all logs.
+
+**Verify your account before going live:** run `verify-live.yml` (or `python -m agent test-buffer --json` locally). It prints organizations, channels, the chosen TikTok channel and the channel/discovery mode without creating anything. Once that succeeds, the optional `publish_slot` input performs one real end-to-end render + schedule.
+
+---
+
+## Testing
+
+```bash
+python -m pytest -q            # 145 tests
+npm run typecheck              # tsc --noEmit
+python scripts/secret_scan.py  # 0 findings
+```
+
+The suite covers: config/lock/secret scanning, scheduler & DST/late windows, history integrity, schema validation, originality levels, Gemini/Buffer clients with fake HTTP sessions (retries, auth, tus, polling, verification), timeline fitting and subtitles, audio/QC gates with real ffmpeg-generated fixtures, and end-to-end pipeline runs with fake renderer/TTS/Buffer (dry run, idempotency, QC failure → no publish, retry budgets, prepared-video publish without re-render, late-window scheduling, Buffer failures, log redaction).
+
+A real full render was also verified locally: 89.75 s, 1080×1920, 30 fps, H.264/AAC, 66.8 MB, 23/23 QC checks passed, contact sheet visually reviewed.
+
+---
+
+## Operational notes & limits
+
+- GitHub Actions cron can start a few minutes late; the late guard and `now + 4 min` rule handle this. Render takes ~7 minutes on a 4-vCPU runner, well inside the 4-hour lead window.
+- TikTok's own review/moderation after Buffer hands off the post is outside the agent's control; the agent records Buffer's `scheduled`/`published` statuses.
+- The workflow needs `permissions: contents: write` (already set) to commit `state/history.json` using the built-in `GITHUB_TOKEN`; no PAT is needed at runtime.
+- The free Gemini tier has rate limits; the client retries with backoff, falls back to `gemini-flash-latest` / `gemini-2.5-flash-lite` on 404, and fails the slot cleanly (never publishes) if it cannot get an original, valid story.

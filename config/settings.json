@@ -1,0 +1,163 @@
+{
+  "project": {
+    "name": "TikTok Video Agent",
+    "style_id": "chibi_absurd_pov",
+    "timezone": "Asia/Jerusalem"
+  },
+  "schedule": {
+    "slots": ["04:00", "14:00"],
+    "lead_minutes": 240,
+    "late_catchup_minutes": 120,
+    "late_publish_offset_minutes": 4,
+    "late_guard_minutes": 10,
+    "max_slots_per_run": 2,
+    "max_attempts_per_slot": 2
+  },
+  "audio": {
+    "music_gain": 0.42,
+    "voice_gain": 1.0
+  },
+  "video": {
+    "width": 1080,
+    "height": 1920,
+    "fps": 30,
+    "min_seconds": 80.0,
+    "max_seconds": 90.0,
+    "video_codec": "h264",
+    "audio_codec": "aac",
+    "crf": 18,
+    "target_lufs": -14.0,
+    "max_true_peak_db": -1.0
+  },
+  "story": {
+    "min_words": 200,
+    "max_words": 230,
+    "target_words": 212,
+    "min_scenes": 12,
+    "max_scenes": 20,
+    "max_generation_attempts": 5,
+    "max_characters": 6,
+    "allowed_environments": [
+      "office",
+      "church",
+      "cafe",
+      "laboratory",
+      "supermarket",
+      "gym",
+      "street",
+      "harbour",
+      "kitchen",
+      "theatre"
+    ],
+    "allowed_props": [
+      "biscuit_tin",
+      "cake",
+      "trophy",
+      "suitcase",
+      "shopping_cart",
+      "flask",
+      "robot",
+      "guitar",
+      "umbrella",
+      "pizza",
+      "duck",
+      "balloon",
+      "briefcase",
+      "donut",
+      "crown",
+      "megaphone",
+      "book",
+      "teapot",
+      "golden_biscuit",
+      "none"
+    ],
+    "allowed_cameras": [
+      "wide",
+      "medium",
+      "closeup",
+      "extreme",
+      "low",
+      "over_shoulder",
+      "orbit",
+      "topdown",
+      "side"
+    ],
+    "allowed_emotions": [
+      "deadpan",
+      "neutral",
+      "happy",
+      "excited",
+      "shocked",
+      "angry",
+      "scared",
+      "sad",
+      "smug",
+      "confused",
+      "disgusted",
+      "crying"
+    ],
+    "allowed_hair_styles": ["dreads", "crop", "bun", "bob", "spiky", "quiff", "braids", "bald"],
+    "allowed_outfits": ["hoodie", "suit", "cassock", "labcoat", "apron", "dress", "jumper", "jacket", "uniform"]
+  },
+  "tts": {
+    "narrator_voice": "en-GB-RyanNeural",
+    "narrator_rate": "+6%",
+    "character_rate": "+5%",
+    "verified_voices": [
+      "en-GB-RyanNeural",
+      "en-GB-SoniaNeural",
+      "en-GB-ThomasNeural",
+      "en-GB-MaisieNeural",
+      "en-GB-LibbyNeural",
+      "en-GB-OliverNeural",
+      "en-GB-HollieNeural",
+      "en-IE-ConnorNeural",
+      "en-IE-EmilyNeural",
+      "en-AU-WilliamMultilingualNeural",
+      "en-AU-NatashaNeural"
+    ],
+    "female_voices": ["en-GB-SoniaNeural", "en-GB-MaisieNeural", "en-GB-LibbyNeural", "en-GB-HollieNeural", "en-IE-EmilyNeural", "en-AU-NatashaNeural"],
+    "male_voices": ["en-GB-ThomasNeural", "en-GB-OliverNeural", "en-IE-ConnorNeural", "en-AU-WilliamMultilingualNeural"],
+    "max_retries": 4,
+    "rate": "+5%"
+  },
+  "originality": {
+    "script_similarity_threshold": 0.62,
+    "concept_similarity_threshold": 0.55,
+    "embedding_similarity_threshold": 0.86,
+    "compare_last_n": 0
+  },
+  "render": {
+    "max_attempts": 2,
+    "concurrency": 4,
+    "gl": "swangle",
+    "timeout_seconds": 2700,
+    "crf": 18
+  },
+  "gemini": {
+    "model": "gemini-2.5-flash",
+    "fallback_models": ["gemini-flash-latest", "gemini-2.5-flash-lite"],
+    "embedding_model": "gemini-embedding-001",
+    "temperature": 1.0,
+    "max_output_tokens": 8192,
+    "max_retries": 3,
+    "visual_review": true
+  },
+  "buffer": {
+    "api_url": "https://api.buffer.com",
+    "uploads_url": "https://uploads.buffer.com",
+    "max_retries": 3,
+    "thumbnail_offset_ms": 2500,
+    "max_caption_chars": 2200
+  },
+  "validation": {
+    "black_min_duration": 0.15,
+    "freeze_min_duration": 2.5,
+    "max_scene_seconds": 13.0,
+    "min_scene_seconds": 2.0,
+    "av_duration_tolerance": 0.25,
+    "min_lufs": -17.0,
+    "max_lufs": -11.0,
+    "max_true_peak_db": -0.5
+  }
+}
