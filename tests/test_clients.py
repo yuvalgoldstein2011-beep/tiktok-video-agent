@@ -107,6 +107,66 @@ def test_all_models_missing_raises_unavailable():
     assert len(session.calls) == 2
 
 
+def test_thinking_parts_are_ignored_when_extracting_json():
+    resp = FakeResponse(
+        200,
+        {
+            "candidates": [
+                {
+                    "content": {
+                        "parts": [
+                            {"text": "Let me think about the story structure first...", "thought": True},
+                            {"text": '{"title": "Toast", "ok": true}'},
+                        ]
+                    },
+                    "finishReason": "STOP",
+                }
+            ]
+        },
+    )
+    client, _, _ = make_client([resp])
+    assert client.generate_json("x") == {"title": "Toast", "ok": True}
+
+
+def test_503_on_primary_falls_back_to_next_model():
+    client, session, _ = make_client(
+        [FakeResponse(503, {}, text="busy")] * 3 + [gemini_ok('{"ok": true}')],
+        fallback_models=["gemini-3.5-flash-lite"],
+        max_retries=3,
+    )
+    assert client.generate_json("x") == {"ok": True}
+    assert len(session.calls) == 4
+    assert "gemini-3.5-flash:generateContent" in session.calls[0]["url"]
+    assert "gemini-3.5-flash-lite:generateContent" in session.calls[3]["url"]
+
+
+def test_all_models_unavailable_raises_unavailable():
+    client, session, _ = make_client(
+        [FakeResponse(503, {}, text="busy")] * 4,
+        fallback_models=["gemini-3.5-flash-lite"],
+        max_retries=2,
+    )
+    with pytest.raises(GeminiUnavailableError) as exc:
+        client.generate_json("x")
+    assert len(session.calls) == 4 and "503" in str(exc.value)
+
+
+def test_truncated_json_error_reports_finish_reason_and_sizes():
+    truncated = '{"title": "A very long story", "scenes": [{"lines": ["one", "two"'
+    resp = FakeResponse(
+        200,
+        {
+            "candidates": [{"content": {"parts": [{"text": truncated}]}, "finishReason": "MAX_TOKENS"}],
+            "usageMetadata": {"thoughtsTokenCount": 9000, "candidatesTokenCount": 16384},
+        },
+    )
+    client, _, _ = make_client([resp])
+    with pytest.raises(GeminiFormatError) as exc:
+        client.generate_json("x")
+    msg = str(exc.value)
+    assert "MAX_TOKENS" in msg and "chars=" in msg and "thoughtTokens=9000" in msg
+
+
 def test_auth_and_permission_errors_do_not_retry():
     for resp in (FakeResponse(401, {"error": {"message": "unauthorized"}}), FakeResponse(403, {"error": {"message": "forbidden"}}), FakeResponse(400, {"error": {"message": "API key not valid. Please pass a valid API key."}})):
         client, session, slept = make_client([resp])

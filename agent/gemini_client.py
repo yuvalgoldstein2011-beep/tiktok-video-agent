@@ -39,7 +39,7 @@ class GeminiClient:
         fallback_models: list[str] | None = None,
         embedding_model: str = "gemini-embedding-001",
         temperature: float = 1.0,
-        max_output_tokens: int = 8192,
+        max_output_tokens: int = 16384,
         max_retries: int = 3,
         logger: Logger | None = None,
         session: requests.Session | None = None,
@@ -102,12 +102,26 @@ class GeminiClient:
         if not candidates:
             fb = (data.get("promptFeedback") or {}).get("blockReason")
             raise GeminiFormatError(f"Gemini returned no candidates{f' (blocked: {fb})' if fb else ''}")
-        parts = (candidates[0].get("content") or {}).get("parts") or []
-        text = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
+        cand = candidates[0]
+        parts = (cand.get("content") or {}).get("parts") or []
+        # Thinking models (Gemini 2.5/3.x) may return internal reasoning as parts flagged {"thought": true}.
+        # Those are not part of the answer; including them would corrupt the JSON payload.
+        answer_parts = [p for p in parts if isinstance(p, dict) and not p.get("thought")]
+        text = "".join(p.get("text", "") for p in answer_parts)
         if not text.strip():
-            reason = candidates[0].get("finishReason", "unknown")
+            reason = cand.get("finishReason", "unknown")
             raise GeminiFormatError(f"Gemini returned empty text (finishReason={reason})")
         return text
+
+    @staticmethod
+    def _candidate_meta(data: dict[str, Any]) -> dict[str, Any]:
+        cand = (data.get("candidates") or [{}])[0]
+        usage = data.get("usageMetadata") or {}
+        return {
+            "finishReason": cand.get("finishReason", "unknown"),
+            "thoughtsTokenCount": usage.get("thoughtsTokenCount"),
+            "candidatesTokenCount": usage.get("candidatesTokenCount"),
+        }
 
     @staticmethod
     def _parse_json(text: str) -> Any:
@@ -125,6 +139,20 @@ class GeminiClient:
                 except ValueError:
                     pass
             raise GeminiFormatError("Gemini output was not valid JSON")
+
+    def _parse_json_with_context(self, data: dict[str, Any], text: str) -> Any:
+        """Parse JSON and enrich failures with finish reason / usage so truncation is diagnosable."""
+        try:
+            return self._parse_json(text)
+        except GeminiFormatError as exc:
+            meta = self._candidate_meta(data)
+            snippet = text.replace("\n", " ")[:80]
+            tail = text.replace("\n", " ")[-80:]
+            raise GeminiFormatError(
+                f"Gemini output was not valid JSON (finishReason={meta['finishReason']}, chars={len(text)}, "
+                f"thoughtTokens={meta['thoughtsTokenCount']}, answerTokens={meta['candidatesTokenCount']}, "
+                f"start='{snippet}', end='{tail}')"
+            ) from exc
 
     # ------------------------------------------------------------- public API
     def generate_text(self, prompt: str, system: str | None = None, temperature: float | None = None, max_tokens: int | None = None) -> str:
@@ -145,6 +173,11 @@ class GeminiClient:
                 last_err = exc
                 self.logger.warning("gemini_model_missing", model=model)
                 continue
+            except GeminiUnavailableError as exc:
+                # Overloaded / rate-limited model: try the next configured fallback model.
+                last_err = exc
+                self.logger.warning("gemini_model_unavailable_next", model=model, error=str(exc))
+                continue
         raise GeminiUnavailableError(f"No configured Gemini model was usable: {last_err}")
 
     def generate_json(self, prompt: str, system: str | None = None, temperature: float | None = None, max_tokens: int | None = None) -> Any:
@@ -164,10 +197,15 @@ class GeminiClient:
         for model in self.models:
             try:
                 data = self._request(model, "generateContent", payload)
-                return self._parse_json(self._extract_text(data))
+                return self._parse_json_with_context(data, self._extract_text(data))
             except _ModelNotFound as exc:
                 last_err = exc
                 self.logger.warning("gemini_model_missing", model=model)
+                continue
+            except GeminiUnavailableError as exc:
+                # Overloaded / rate-limited model: try the next configured fallback model.
+                last_err = exc
+                self.logger.warning("gemini_model_unavailable_next", model=model, error=str(exc))
                 continue
         raise GeminiUnavailableError(f"No configured Gemini model was usable: {last_err}")
 
@@ -200,9 +238,13 @@ class GeminiClient:
         for model in self.models:
             try:
                 data = self._request(model, "generateContent", payload, timeout=180)
-                return self._parse_json(self._extract_text(data))
+                return self._parse_json_with_context(data, self._extract_text(data))
             except _ModelNotFound as exc:
                 last_err = exc
+                continue
+            except GeminiUnavailableError as exc:
+                last_err = exc
+                self.logger.warning("gemini_model_unavailable_next", model=model, error=str(exc))
                 continue
         raise GeminiUnavailableError(f"No configured Gemini model was usable: {last_err}")
 

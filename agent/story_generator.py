@@ -223,7 +223,7 @@ def generate_story(
             fallback_models=g.get("fallback_models", []),
             embedding_model=g.get("embedding_model", "gemini-embedding-001"),
             temperature=float(g.get("temperature", 1.0)),
-            max_output_tokens=int(g.get("max_output_tokens", 8192)),
+            max_output_tokens=int(g.get("max_output_tokens", 16384)),
             max_retries=int(g.get("max_retries", 3)),
             logger=logger,
         )

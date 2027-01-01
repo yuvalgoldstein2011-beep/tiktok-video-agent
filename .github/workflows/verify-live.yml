@@ -15,6 +15,11 @@ on:
         description: "Also synthesize a test sentence with Edge TTS"
         type: boolean
         default: true
+      story_probe:
+        description: "Also run one real Gemini story generation (no render, no publish, history untouched)"
+        type: choice
+        default: "yes"
+        options: ["yes", "no"]
 
 permissions:
   contents: write
@@ -110,6 +115,28 @@ jobs:
           print("Embedding dimensions:", len(vec) if vec else None)
           if not data.get("ok") or not vec:
               sys.exit(1)
+          PY
+
+      - name: Story generation probe (one real Gemini story; no render, no publish)
+        if: ${{ github.event.inputs.story_probe != 'no' }}
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json, sys
+          from agent.config import load_config
+          from agent.logging_utils import Logger
+          from agent.story_generator import StoryGenerationError, generate_story
+          cfg = load_config()
+          log = Logger(quiet=False)
+          try:
+              story, result = generate_story(cfg, [], log, allow_offline=False)
+          except StoryGenerationError as exc:
+              print("STORY PROBE FAILED:", exc)
+              sys.exit(1)
+          print("STORY PROBE OK: title=%r words=%s scenes=%s characters=%s source=%s" % (
+              story["title"], story["word_count"], len(story["scenes"]), len(story["characters"]), story["story_source"]))
+          print("originality:", json.dumps(story["originality"]))
+          print("logline:", story["logline"])
           PY
 
       - name: Buffer read-only check (organizations + channels, no posts)
