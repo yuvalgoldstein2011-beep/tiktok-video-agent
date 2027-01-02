@@ -244,7 +244,7 @@ def test_second_run_is_idempotent_and_never_duplicates(seeded_config, fakes):
 
 def test_nothing_due_when_slot_is_far_away(seeded_config, fakes):
     cfg = seeded_config
-    summary = run_due(cfg, _logger(), publish=False, allow_offline=True, now=datetime(2026, 6, 1, 20, 0, tzinfo=UTC))  # 23:00 local, next slot 04:00 local = 6h away (opens in 2h)
+    summary = run_due(cfg, _logger(), publish=False, allow_offline=True, now=datetime(2026, 6, 1, 18, 0, tzinfo=UTC))  # 21:00 local, next slot 04:00 local = 7h away (lead 6h -> opens in 1h)
     assert summary["processed"] == [] and summary["failed"] == [] and fakes.render_calls == []
     assert all(s["slot_id"] not in (SLOT, "2026-06-02-0400") for s in summary["processed"])
     assert summary["evaluation"]["due"] == []
@@ -552,46 +552,111 @@ def test_sha256_file_matches_hashlib(tmp_path):
     assert sha256_file(p) == hashlib.sha256(p.read_bytes()).hexdigest()
 
 
-def test_render_video_builds_bt709_yuv420p_remotion_command(make_config, monkeypatch, tmp_path):
+def test_render_video_supersamples_then_encodes_premium_master(make_config, monkeypatch, tmp_path):
     cfg = make_config()
     cli = cfg.root / "node_modules" / "@remotion" / "cli" / "remotion-cli.js"
     cli.parent.mkdir(parents=True, exist_ok=True)
     cli.write_text("// fake cli", encoding="utf-8")
-    captured = {}
+    calls = {"remotion": [], "ffmpeg": []}
 
     def fake_run(cmd, timeout=None, cwd=None, env=None):
-        captured["cmd"] = [str(c) for c in cmd]
-        captured["timeout"] = timeout
-        out = Path(cmd[cmd.index("ChibiVideo") + 1])
-        out.write_bytes(b"x" * 200_000)
+        cmd = [str(c) for c in cmd]
+        if "ChibiVideo" in cmd:
+            calls["remotion"].append({"cmd": cmd, "timeout": timeout, "cwd": cwd})
+            rendered = Path(cmd[cmd.index("ChibiVideo") + 1])
+            rendered.write_bytes(b"x" * 400_000)
+        else:
+            calls["ffmpeg"].append({"cmd": cmd, "timeout": timeout})
+            Path(cmd[-1]).write_bytes(b"x" * 300_000)
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
     monkeypatch.setattr(pipeline, "run_command", fake_run)
-    out = tmp_path / "work" / "final.mp4"
-    info = pipeline.render_video(cfg, tmp_path / "work", tmp_path / "props.json", out, _logger(), concurrency=3)
-    cmd = captured["cmd"]
-    assert cmd[0].endswith("node") or "node" in cmd[0].lower()
-    assert cmd[1] == str(cli) and cmd[2:6] == ["render", "src/index.ts", "ChibiVideo", str(out)]
+    work = tmp_path / "work"
+    out = work / "final.mp4"
+    info = pipeline.render_video(cfg, work, tmp_path / "props.json", out, _logger(), concurrency=3)
+    assert out.exists() and info["bytes"] == 300_000 and info["supersample"] == 1.5
+    assert not (work / "remotion_render.mp4").exists(), "supersampled intermediate is cleaned up"
+
+    r = calls["remotion"][0]
+    cmd = r["cmd"]
+    assert "node" in cmd[0].lower() and cmd[1] == str(cli)
+    assert cmd[2:6] == ["render", "src/index.ts", "ChibiVideo", str(work / "remotion_render.mp4")]
     assert f"--props={tmp_path / 'props.json'}" in cmd and "--concurrency=3" in cmd
-    assert "--codec=h264" in cmd and "--audio-codec=aac" in cmd and "--crf=18" in cmd
+    assert "--codec=h264" in cmd and "--audio-codec=aac" in cmd
+    # High-quality intermediate: 1.5x supersample, near-lossless CRF, fast preset, max JPEG quality.
+    assert "--scale=1.5" in cmd and "--crf=8" in cmd and "--x264-preset=fast" in cmd
+    assert "--audio-bitrate=320K" in cmd and "--jpeg-quality=100" in cmd
     assert "--pixel-format=yuv420p" in cmd and "--color-space=bt709" in cmd
     assert "--gl=swangle" in cmd and "--overwrite" in cmd
-    assert captured["timeout"] == 2700.0 and info["bytes"] == 200_000
+    assert r["timeout"] == 7200.0 and r["cwd"] == cfg.root
 
-    # Too-small outputs and non-zero exits are hard failures.
-    def bad_run(cmd, timeout=None, cwd=None, env=None):
-        out.write_bytes(b"tiny")
+    # Final delivery master: Lanczos downscale to 1080x1920, slow-preset CRF 14, BT.709, 256K AAC.
+    f = calls["ffmpeg"][0]
+    fcmd = f["cmd"]
+    assert "ffmpeg" in fcmd[0].lower() and fcmd[fcmd.index("-i") + 1] == str(work / "remotion_render.mp4")
+    assert f"scale=1080:1920:flags=lanczos" in fcmd
+    assert fcmd[fcmd.index("-c:v") + 1] == "libx264"
+    assert fcmd[fcmd.index("-preset") + 1] == "slow" and fcmd[fcmd.index("-crf") + 1] == "14"
+    assert fcmd[fcmd.index("-pix_fmt") + 1] == "yuv420p"
+    assert fcmd[fcmd.index("-c:a") + 1] == "aac" and fcmd[fcmd.index("-b:a") + 1] == "256K"
+    assert "+faststart" in fcmd and fcmd[-1] == str(work / "final.finalizing.mp4")
+    assert f["timeout"] == 900.0
+
+    # Render failures, too-small files, finalize failures and a missing CLI are hard failures.
+    def bad_remotion(cmd, timeout=None, cwd=None, env=None):
+        Path(cmd[cmd.index("ChibiVideo") + 1]).write_bytes(b"tiny")
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
-    monkeypatch.setattr(pipeline, "run_command", bad_run)
-    with pytest.raises(PipelineError):
-        pipeline.render_video(cfg, tmp_path / "work", tmp_path / "props.json", out, _logger())
+    monkeypatch.setattr(pipeline, "run_command", bad_remotion)
+    with pytest.raises(PipelineError, match="render_failed"):
+        pipeline.render_video(cfg, work, tmp_path / "props.json", out, _logger())
+
+    def bad_finalize(cmd, timeout=None, cwd=None, env=None):
+        if "ChibiVideo" in cmd:
+            Path(cmd[cmd.index("ChibiVideo") + 1]).write_bytes(b"x" * 400_000)
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        return subprocess.CompletedProcess(cmd, 1, "", "x264 boom")
+
+    monkeypatch.setattr(pipeline, "run_command", bad_finalize)
+    with pytest.raises(PipelineError, match="finalize_failed"):
+        pipeline.render_video(cfg, work, tmp_path / "props.json", out, _logger())
+
     monkeypatch.setattr(pipeline, "run_command", lambda *a, **k: subprocess.CompletedProcess([], 1, "", "boom"))
-    with pytest.raises(PipelineError):
-        pipeline.render_video(cfg, tmp_path / "work", tmp_path / "props.json", out, _logger())
+    with pytest.raises(PipelineError, match="render_failed"):
+        pipeline.render_video(cfg, work, tmp_path / "props.json", out, _logger())
     cli.unlink()
-    with pytest.raises(PipelineError):
-        pipeline.render_video(cfg, tmp_path / "work", tmp_path / "props.json", out, _logger())
+    with pytest.raises(PipelineError, match="Remotion CLI not found"):
+        pipeline.render_video(cfg, work, tmp_path / "props.json", out, _logger())
+
+
+def test_finalize_video_real_ffmpeg_downscales_and_encodes(make_config, tmp_path):
+    """Integration with the real ffmpeg binary (skipped when ffmpeg is unavailable)."""
+    import shutil
+
+    if not shutil.which("ffmpeg"):
+        pytest.skip("ffmpeg not installed")
+    cfg = make_config()
+    src = tmp_path / "src.mp4"
+    subprocess.run(
+        [
+            "ffmpeg", "-hide_banner", "-nostats", "-y",
+            "-f", "lavfi", "-i", "testsrc2=size=162x288:rate=30:duration=1",
+            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(src),
+        ],
+        capture_output=True,
+        timeout=120,
+    )
+    assert src.exists()
+    out = tmp_path / "final.mp4"
+    info = pipeline.finalize_video(cfg, src, out, _logger(), supersample=1.5)
+    assert out.exists() and info["width"] == 1080 and info["height"] == 1920
+    probe = pipeline.run_command(
+        ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,codec_name,pix_fmt", "-of", "csv=p=0", str(out)],
+        timeout=60,
+    )
+    assert probe.returncode == 0
+    assert probe.stdout.strip() == "h264,1080,1920,yuv420p"
 
 
 def test_reconcile_published_marks_sent_posts(make_config, monkeypatch):

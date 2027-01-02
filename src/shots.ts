@@ -9,8 +9,10 @@ export type Shot = {
 };
 
 /**
- * Split a scene into 2-4 camera set-ups. Interior cuts are snapped to the nearest spoken
- * line start when one is close, so a new angle usually lands on a new sentence.
+ * Split a scene into 2-4 camera set-ups. Interior cuts snap to the start of a spoken line
+ * (one frame before the first word) so no shot cuts into the middle of a sentence: a two-shot
+ * scene puts the first line in the first set-up and the second line in the second. When there
+ * are more cuts than un-snapped line starts, the remaining cuts fall back to a weighted split.
  */
 export function planSceneShots(scene: Scene): Shot[] {
   const types = scene.cameraShots.length >= 2 ? scene.cameraShots : [...scene.cameraShots, 'closeup'];
@@ -22,6 +24,14 @@ export function planSceneShots(scene: Scene): Shot[] {
     return [{ type: types[0], startFrame: start, endFrame: end, index: 0, count: 1 }];
   }
 
+  const MIN_SHOT = 12;
+  // Only lines after the first can move a cut: line 1 belongs to the opening shot.
+  const lineCuts = scene.lines
+    .slice(1)
+    .map((l) => l.startFrame - 1)
+    .filter((f) => f > start + MIN_SHOT && f < end - MIN_SHOT);
+  const usedLineCuts = new Set<number>();
+
   const weights: number[] = types.map((_, i) => (i === 0 ? 1.18 : 1));
   const wsum = weights.reduce((a, b) => a + b, 0);
   let acc = 0;
@@ -29,22 +39,21 @@ export function planSceneShots(scene: Scene): Shot[] {
   for (let i = 0; i < n - 1; i++) {
     acc += weights[i];
     let cut = Math.round(start + (total * acc) / wsum);
-    const lineStarts = scene.lines.map((l) => l.startFrame - 1).filter((f) => f > bounds[bounds.length - 1] + 14 && f < end - 14);
-    let best: number | null = null;
-    let bestDist = Math.round(0.42 * (timelineFpsGuess(scene) || 30));
-    for (const ls of lineStarts) {
-      const d = Math.abs(ls - cut);
-      if (d < bestDist) {
-        best = ls;
-        bestDist = d;
-      }
-    }
-    if (best !== null) cut = best;
     // Keep minimum shot length and leave room for the remaining shots.
-    const minLen = 12;
     const remaining = n - 1 - i;
-    cut = Math.max(cut, bounds[bounds.length - 1] + minLen);
-    cut = Math.min(cut, end - minLen * remaining);
+    const lo = bounds[bounds.length - 1] + MIN_SHOT;
+    const hi = end - MIN_SHOT * remaining;
+    const candidates = lineCuts.filter((f) => !usedLineCuts.has(f) && f >= lo && f <= hi);
+    if (candidates.length) {
+      let best = candidates[0];
+      for (const f of candidates) {
+        if (Math.abs(f - cut) < Math.abs(best - cut)) best = f;
+      }
+      cut = best;
+      usedLineCuts.add(cut);
+    }
+    cut = Math.max(cut, lo);
+    cut = Math.min(cut, hi);
     bounds.push(cut);
   }
   bounds.push(end);
@@ -55,11 +64,6 @@ export function planSceneShots(scene: Scene): Shot[] {
     shots.push({ type: types[i], startFrame: s, endFrame: e, index: i, count: n });
   }
   return shots;
-}
-
-/** The fps is encoded in the scene timing; 30 is the project default. */
-function timelineFpsGuess(_scene: Scene): number {
-  return 30;
 }
 
 export type ShotPlan = {

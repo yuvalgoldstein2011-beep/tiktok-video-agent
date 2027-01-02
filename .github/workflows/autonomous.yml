@@ -5,9 +5,9 @@ name: Autonomous TikTok Video Agent
 # `run` job when something is actually due, pending reconciliation, or newly missed, so idle
 # polls cost almost nothing and never touch the committed history.
 #
-# The agent itself decides what is due:
-#   * 04:00 Asia/Jerusalem slot opens at 00:00 local (lead_minutes=240)
-#   * 14:00 Asia/Jerusalem slot opens at 10:00 local (lead_minutes=240)
+# The agent itself decides what is due (quality renders take longer, so slots open 6 h ahead):
+#   * 04:00 Asia/Jerusalem slot opens at 22:00 local the day before (lead_minutes=360)
+#   * 14:00 Asia/Jerusalem slot opens at 08:00 local (lead_minutes=360)
 # A slot is rendered in advance and Buffer is asked to publish it exactly at slot time.
 # Re-running is idempotent: slots with a prepared/scheduled/published video are never redone.
 on:
@@ -108,7 +108,7 @@ jobs:
     needs: gate
     if: ${{ needs.gate.outputs.needed == 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 330
     steps:
       - name: Check out repository
         uses: actions/checkout@v4

@@ -6,7 +6,7 @@
   },
   "schedule": {
     "slots": ["04:00", "14:00"],
-    "lead_minutes": 240,
+    "lead_minutes": 360,
     "late_catchup_minutes": 120,
     "late_publish_offset_minutes": 4,
     "late_guard_minutes": 10,
@@ -145,8 +145,15 @@
     "max_attempts": 2,
     "concurrency": 4,
     "gl": "swangle",
-    "timeout_seconds": 2700,
-    "crf": 18
+    "timeout_seconds": 7200,
+    "supersample": 1.5,
+    "intermediate_crf": 8,
+    "intermediate_preset": "fast",
+    "intermediate_audio_bitrate": "320K",
+    "final_crf": 14,
+    "final_preset": "slow",
+    "audio_bitrate": "256K",
+    "finalize_timeout_seconds": 900
   },
   "gemini": {
     "model": "gemini-3.5-flash",

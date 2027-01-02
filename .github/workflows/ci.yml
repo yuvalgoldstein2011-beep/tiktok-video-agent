@@ -56,3 +56,6 @@ jobs:
 
       - name: TypeScript typecheck
         run: npm run typecheck
+
+      - name: TypeScript staging + lip-sync tests
+        run: npm test

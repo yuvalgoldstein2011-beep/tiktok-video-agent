@@ -520,11 +520,11 @@ export const ChibiCharacter: React.FC<ChibiProps> = ({
   const saccX = 0.03 * Math.sin(t * 1.3 + seed * 3.1) + 0.025 * (rand(Math.floor(t * 1.2 + seed) + 7) - 0.5) * 2;
   const saccY = 0.02 * Math.sin(t * 0.9 + seed * 1.7) + 0.02 * (rand(Math.floor(t * 0.9 + seed) + 31) - 0.5) * 2;
 
-  // ---- lipsync
-  const open = clamp01(mouthOpen);
-  const jitter = talking ? 0.08 * Math.sin(t * 31 + seed * 5) : 0;
-  const mouthY = talking ? 0.24 + (0.22 + open * 0.78) * (0.85 + 0.2 * spec.mouthH) + jitter : spec.mouthH * 0.5 + 0.14;
-  const mouthW = spec.mouthW * (talking ? 1.0 + 0.06 * Math.sin(t * 17 + seed) : 1.0);
+  // ---- lipsync: the mouth opening comes from the real narrator audio envelope (mouthOpen),
+  // with no synthetic jitter or width wobble, so lips visibly follow the voice.
+  const open = talking ? clamp01(mouthOpen) : 0;
+  const mouthY = talking ? 0.2 + (0.14 + open * 0.92) * (0.85 + 0.2 * spec.mouthH) : spec.mouthH * 0.5 + 0.14;
+  const mouthW = spec.mouthW * (talking ? 0.98 + 0.08 * open : 1.0);
 
   // ---- pose
   const arms = armPoses(act, p, t, seed, talking);

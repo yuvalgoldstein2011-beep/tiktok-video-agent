@@ -42,6 +42,8 @@ export type Line = {
   startFrame: number;
   endFrame: number;
   words: Word[];
+  /** Audio-derived mouth opening (0..1) per frame, relative to startFrame. */
+  mouth?: number[];
 };
 
 export type Scene = {
@@ -102,6 +104,8 @@ export type Timeline = {
   contentEndFrame: number;
   endCard: EndCard;
   audioSrc: string;
+  /** Supersampling factor used for the 3D render (ThreeCanvas pixel ratio). */
+  renderScale?: number;
   storySource: string;
   wordCount?: number;
   characters: Character[];

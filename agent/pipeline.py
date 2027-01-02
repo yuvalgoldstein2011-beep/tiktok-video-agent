@@ -148,6 +148,84 @@ def _gemini_for_review(config: Config, logger: Logger) -> GeminiClient | None:
 
 
 # ------------------------------------------------------------------------------ render
+def finalize_video(
+    config: Config,
+    src_mp4: Path,
+    out_mp4: Path,
+    logger: Logger,
+    supersample: float = 1.0,
+    timeout: float | None = None,
+) -> dict[str, Any]:
+    """Deliver the final 1080x1920 master: Lanczos downscale (from the supersampled render)
+    + H.264 slow-preset CRF 14, BT.709, 256 kbps AAC, faststart."""
+    width = int(config.get("video.width", 1080))
+    height = int(config.get("video.height", 1920))
+    crf = config.get("render.final_crf", 14)
+    preset = str(config.get("render.final_preset", "slow"))
+    audio_bitrate = str(config.get("render.audio_bitrate", "256K"))
+    timeout_s = float(timeout or config.get("render.finalize_timeout_seconds", 900))
+    tmp = out_mp4.with_name(out_mp4.stem + ".finalizing.mp4")
+    if tmp.exists():
+        tmp.unlink()
+    cmd = [
+        ffmpeg_bin(),
+        "-hide_banner",
+        "-nostats",
+        "-y",
+        "-i",
+        str(src_mp4),
+        "-vf",
+        f"scale={width}:{height}:flags=lanczos",
+        "-c:v",
+        "libx264",
+        "-preset",
+        preset,
+        "-crf",
+        str(crf),
+        "-pix_fmt",
+        "yuv420p",
+        "-color_primaries",
+        "bt709",
+        "-color_trc",
+        "bt709",
+        "-colorspace",
+        "bt709",
+        "-c:a",
+        "aac",
+        "-b:a",
+        audio_bitrate,
+        "-ar",
+        "48000",
+        "-movflags",
+        "+faststart",
+        str(tmp),
+    ]
+    started = time.monotonic()
+    try:
+        proc = run_command(cmd, timeout=timeout_s)
+    except MediaError as exc:
+        raise PipelineError(f"finalize_failed: {exc}") from exc
+    elapsed = round(time.monotonic() - started, 1)
+    if proc.returncode != 0 or not tmp.exists() or tmp.stat().st_size < 100_000:
+        tail = (proc.stderr or proc.stdout or "")[-1200:]
+        if tmp.exists():
+            tmp.unlink()
+        raise PipelineError(f"finalize_failed: ffmpeg exited {proc.returncode}: {tail}")
+    tmp.replace(out_mp4)
+    info = {
+        "seconds": elapsed,
+        "bytes": out_mp4.stat().st_size,
+        "width": width,
+        "height": height,
+        "crf": int(crf) if str(crf).isdigit() else crf,
+        "preset": preset,
+        "audio_bitrate": audio_bitrate,
+        "downscaled_from_supersample": supersample if supersample and supersample != 1 else None,
+    }
+    logger.info("finalize_done", out=str(out_mp4), seconds=elapsed, mb=round(info["bytes"] / 1e6, 2), crf=crf, preset=preset)
+    return info
+
+
 def render_video(
     config: Config,
     work_dir: Path,
@@ -157,14 +235,16 @@ def render_video(
     concurrency: int | None = None,
     timeout: float | None = None,
 ) -> dict[str, Any]:
-    """Render the ChibiVideo composition with Remotion (H.264 + AAC via Remotion's bundled ffmpeg)."""
+    """Render ChibiVideo at supersampled resolution with Remotion, then encode the final master."""
     cli = config.root / "node_modules" / "@remotion" / "cli" / "remotion-cli.js"
     if not cli.exists():
         raise PipelineError(f"Remotion CLI not found at {cli}. Run `npm ci` first.")
     conc = int(concurrency or config.get("render.concurrency", 4))
-    timeout_s = float(timeout or config.get("render.timeout_seconds", 2700))
+    timeout_s = float(timeout or config.get("render.timeout_seconds", 7200))
+    supersample = float(config.get("render.supersample", 1.0) or 1.0)
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
-    for p in (out_mp4, out_mp4.with_suffix(".mp4.tmp")):
+    intermediate = work_dir / "remotion_render.mp4"
+    for p in (out_mp4, intermediate):
         if p.exists():
             p.unlink()
     cmd = [
@@ -173,31 +253,54 @@ def render_video(
         "render",
         "src/index.ts",
         "ChibiVideo",
-        str(out_mp4),
+        str(intermediate),
         f"--props={render_props}",
         f"--concurrency={conc}",
         f"--gl={config.get('render.gl', 'swangle')}",
         f"--codec={config.video.get('video_codec', 'h264')}",
         f"--audio-codec={config.video.get('audio_codec', 'aac')}",
-        f"--crf={config.get('render.crf', 18)}",
+        f"--crf={config.get('render.intermediate_crf', 8)}",
+        f"--x264-preset={config.get('render.intermediate_preset', 'fast')}",
+        f"--audio-bitrate={config.get('render.intermediate_audio_bitrate', '320K')}",
         "--pixel-format=yuv420p",
         "--color-space=bt709",
-        "--jpeg-quality=95",
+        "--jpeg-quality=100",
         "--timeout=120000",
         "--overwrite",
     ]
-    logger.info("render_start", out=str(out_mp4), concurrency=conc)
+    if supersample and supersample != 1:
+        cmd.append(f"--scale={supersample:g}")
+    logger.info("render_start", out=str(intermediate), concurrency=conc, supersample=supersample)
     started = time.monotonic()
     try:
         proc = run_command(cmd, timeout=timeout_s, cwd=config.root)
     except MediaError as exc:
         raise PipelineError(f"render_failed: {exc}") from exc
-    elapsed = round(time.monotonic() - started, 1)
-    if proc.returncode != 0 or not out_mp4.exists() or out_mp4.stat().st_size < 100_000:
+    render_secs = round(time.monotonic() - started, 1)
+    if proc.returncode != 0 or not intermediate.exists() or intermediate.stat().st_size < 100_000:
         tail = (proc.stderr or proc.stdout or "")[-1500:]
         raise PipelineError(f"render_failed: Remotion exited {proc.returncode}: {tail}")
-    logger.info("render_done", out=str(out_mp4), seconds=elapsed, mb=round(out_mp4.stat().st_size / 1e6, 2))
-    return {"seconds": elapsed, "bytes": out_mp4.stat().st_size, "concurrency": conc}
+    logger.info(
+        "render_done",
+        out=str(intermediate),
+        seconds=render_secs,
+        mb=round(intermediate.stat().st_size / 1e6, 2),
+        supersample=supersample,
+    )
+    finfo = finalize_video(config, intermediate, out_mp4, logger, supersample=supersample)
+    try:
+        intermediate.unlink()
+    except OSError:
+        pass
+    elapsed = round(time.monotonic() - started, 1)
+    return {
+        "seconds": elapsed,
+        "render_seconds": render_secs,
+        "finalize": finfo,
+        "bytes": out_mp4.stat().st_size,
+        "concurrency": conc,
+        "supersample": supersample,
+    }
 
 
 # -------------------------------------------------------------------------- publishing

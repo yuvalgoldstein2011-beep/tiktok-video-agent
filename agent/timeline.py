@@ -4,8 +4,10 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
+from .lip_sync import mouth_envelope
 from .story_schema import word_tokens
 
 
@@ -418,6 +420,12 @@ def build_timeline(story: dict[str, Any], meta: dict[str, dict[str, Any]], confi
                 "endFrame": min(int(round(l_end * fps)), scene_end_f),
                 "words": [{"text": w["text"], "start": round(w["start"], 3), "end": round(w["end"], 3)} for w in display_words],
             }
+            # Mouth opening per frame, measured from the exact WAV mixed into the master audio.
+            wav_file = m.get("file") or m.get("wav") or ""
+            envelope = mouth_envelope(wav_file, duration=float(m["duration"]), fps=fps) if wav_file else []
+            if envelope:
+                span = max(1, line_out["endFrame"] - line_out["startFrame"])
+                line_out["mouth"] = envelope[:span]
             lines_out.append(line_out)
             for cue in build_line_cues(line_out, display_words):
                 cue["sceneIndex"] = si
@@ -470,6 +478,7 @@ def build_timeline(story: dict[str, Any], meta: dict[str, dict[str, Any]], confi
             "disclaimer": "AI-assisted story, voices, animation & music - all made with code",
         },
         "audioSrc": audio_src,
+        "renderScale": float(config.get("render.supersample", 1.0) or 1.0),
         "storySource": story.get("story_source", "gemini"),
         "wordCount": story.get("word_count"),
         "characters": story["characters"],
@@ -547,6 +556,17 @@ def validate_timeline(timeline: dict[str, Any], config: Config) -> list[str]:
                 problems.append(f"scene {sc['id']} line uses undefined speaker {ln['speaker']}")
             if ln["end"] - ln["start"] < 0.2:
                 problems.append(f"scene {sc['id']} has a micro line")
+            mouth = ln.get("mouth")
+            if mouth is not None:
+                if not isinstance(mouth, list):
+                    problems.append(f"line {ln.get('key')} mouth envelope is not a list")
+                else:
+                    max_len = max(1, int(ln.get("endFrame", 0)) - int(ln.get("startFrame", 0))) + 2
+                    if len(mouth) > max_len:
+                        problems.append(f"line {ln.get('key')} mouth envelope is too long")
+                    if any((not isinstance(v, (int, float))) or v < 0 or v > 1 for v in mouth):
+                        problems.append(f"line {ln.get('key')} mouth envelope has invalid values")
+
     end_frame = timeline.get("endCard", {}).get("endFrame", total)
     if scenes[-1]["endFrame"] > total:
         problems.append("last scene extends past video end")

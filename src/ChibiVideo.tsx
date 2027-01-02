@@ -58,8 +58,8 @@ export const ChibiVideo: React.FC<ChibiVideoProps> = ({ timeline }) => {
             <ThreeCanvas
               width={width}
               height={height}
-              shadows
-              dpr={1}
+              shadows="soft"
+              dpr={timeline.renderScale ?? 1}
               gl={{ antialias: true, powerPreference: 'high-performance' }}
               camera={{ fov: 36, near: 0.1, far: 90, position: [0, 1.7, 8] }}
               style={{ position: 'absolute', top: 0, left: 0 }}

@@ -68,22 +68,22 @@ def test_publish_due_time_exact_or_late(settings):
 
 
 def test_upcoming_then_due_new(settings):
-    # 2026-06-01-1400 is 11:00 UTC; lead is 240 min -> opens 07:00 UTC.
-    before = evaluate_slots(datetime(2026, 6, 1, 6, 59, tzinfo=UTC), settings, {})
+    # 2026-06-01-1400 is 11:00 UTC; lead is 360 min (quality renders need time) -> opens 05:00 UTC.
+    before = evaluate_slots(datetime(2026, 6, 1, 4, 59, tzinfo=UTC), settings, {})
     assert [s["slot_id"] for s in before["due"]] == []
     up = {s["slot_id"]: s for s in before["upcoming"]}
     assert "2026-06-01-1400" in up
-    assert up["2026-06-01-1400"]["opens_at_utc"] == "2026-06-01T07:00:00+00:00"
+    assert up["2026-06-01-1400"]["opens_at_utc"] == "2026-06-01T05:00:00+00:00"
     assert up["2026-06-01-1400"]["decision"] == "upcoming"
 
-    at_open = evaluate_slots(datetime(2026, 6, 1, 7, 7, tzinfo=UTC), settings, {})
+    at_open = evaluate_slots(datetime(2026, 6, 1, 5, 7, tzinfo=UTC), settings, {})
     due = {s["slot_id"]: s for s in at_open["due"]}
     assert "2026-06-01-1400" in due
     entry = due["2026-06-01-1400"]
     assert entry["action"] == "new" and entry["late"] is False
     assert entry["due_at_utc"] == "2026-06-01T11:00:00+00:00"
     assert entry["slot_local"] == "2026-06-01T14:00:00+03:00"
-    # 10:07 local is more than 2h after the 04:00 slot, so the morning slot is missed, not due.
+    # 08:07 local is more than 2h after the 04:00 slot, so the morning slot is missed, not due.
     assert "2026-06-01-0400" not in due
     assert "2026-06-01-0400" in {s["slot_id"] for s in at_open["missed"]}
 

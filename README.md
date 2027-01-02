@@ -1,4 +1,4 @@
-# TikTok Video Agent
+﻿# TikTok Video Agent
 
 A fully autonomous AI agent that produces and schedules an original 80–90 second chibi-style 3D TikTok video every day at **04:00** and **14:00 Asia/Jerusalem** — with no paid hosting, no stock footage, and no per-video API bills: every stage runs on free tiers or code. The narrator uses the owner's own ElevenLabs voice when an `ELEVENLABS_API_KEY` is configured (free-tier credits or the owner's plan), and automatically falls back to the free Edge TTS voice when it is not.
 
@@ -13,7 +13,9 @@ Every frame, voice line, music note, caption, cut and camera move is generated f
 | Word-level subtitle timings | ElevenLabs character alignment (narrator) and Edge TTS `WordBoundary` events (characters) |
 | Music + sound effects | Procedural synthesis in `scripts/synth_music.mjs` (Node, no samples) |
 | 3D characters, environments, props, animation | React Three Fiber / Three.js inside Remotion (all procedural) |
-| Video render | Remotion 4 → H.264 + AAC MP4, 1080×1920, 30 fps, BT.709 `yuv420p` |
+| Staging & camera | Collision-free per-shot solver (`src/three/staging.ts`): solo close-ups, real over-the-shoulder two-shots, group line-ups; every actor and prop is projected into screen space and must stay in frame and non-overlapping for the whole camera move |
+| Lip-sync | Measured mouth envelope of each line's real audio (`agent/lip_sync.py` → timeline `mouth` → `src/lipsync.ts`), frame-accurate to the mixed WAV; word-timing fallback for old timelines |
+| Video render | Remotion 4 supersampled 1.5× (1620×2880, CRF 8 intermediate, soft 2048 shadows) → FFmpeg Lanczos downscale to 1080×1920, H.264 CRF 14 `slow`, AAC 256 kbps 48 kHz, BT.709 `yuv420p`, `+faststart` |
 | Audio mastering | FFmpeg loudness normalisation to −14 LUFS |
 | Quality control | FFmpeg/ffprobe measurements + optional Gemini vision review |
 | Scheduling / publishing | Buffer official GraphQL + tus API (free plan) |
@@ -28,7 +30,7 @@ Every frame, voice line, music note, caption, cut and camera move is generated f
 ```
 every 15 min ──► gate: evaluate_slots(now, Asia/Jerusalem)
                         │  slots: YYYY-MM-DD-0400 and YYYY-MM-DD-1400
-                        │  opens 240 min early · late guard 10 min · catch-up 120 min
+                        │  opens 360 min early · late guard 10 min · catch-up 120 min
                         ▼
               for each due slot (idempotent, file-locked)
   1. story       Gemini JSON → five-year-old language + schema validation → originality gate
@@ -37,9 +39,11 @@ every 15 min ──► gate: evaluate_slots(now, Asia/Jerusalem)
                  with per-line automatic Edge TTS fallback (en-GB-RyanNeural +6 %);
                  other characters: unique Edge TTS voices; auto pacing bumps (+6 % steps)
                  until the story fits 80–90 s
-  3. timeline    frame-accurate scenes/shots/lines/captions + subtitle cues
+  3. timeline    frame-accurate scenes/shots/lines/captions + subtitle cues; cuts snap to line
+                 starts; each line carries the measured mouth envelope of its exact WAV
   4. audio       procedural music + SFX → ducked mix → loudnorm −14 LUFS, −1 dBTP → master.wav
-  5. render      Remotion (Three.js/WebGL via swangle) → final.mp4
+  5. render      Remotion supersampled 1.5× (Three.js/WebGL via swangle, collision-free staging)
+                 → FFmpeg premium master: Lanczos 1080×1920, H.264 CRF 14 slow, 256K AAC, faststart
   6. QC          ffprobe/ffmpeg gates + Gemini visual review → retry render once if failed
   7. history     record video, fingerprints, files, QA, status in state/history.json
   8. publish     Buffer: create post (tus upload → poll asset → createPost with dueAt UTC)
@@ -66,7 +70,9 @@ tiktok-video-agent/
 │  ├─ characters.py            character casting, distinct outfits/hair/voices
 │  ├─ elevenlabs_client.py     ElevenLabs /with-timestamps REST client (narrator voice, alignment → word timings)
 │  ├─ tts.py                   per-line synthesis: ElevenLabs narrator + Edge TTS fallback/characters, cache
-│  ├─ timeline.py              duration fitting, scene/line frames, camera shots, captions
+│  ├─ timeline.py              duration fitting, scene/line frames, camera shots, captions,
+│  │                           measured lip-sync mouth envelopes per line
+│  ├─ lip_sync.py              per-frame mouth envelope from each line's real trimmed WAV
 │  ├─ subtitles.py             SRT + styled ASS sidecars from the exact caption cues
 │  ├─ audio_mix.py             procedural music, ducking, loudness mastering
 │  ├─ media.py                 ffmpeg/ffprobe helpers, black/freeze/audio detection
@@ -76,24 +82,26 @@ tiktok-video-agent/
 │  ├─ lock.py                  single-run file lock + slot idempotency
 │  └─ cli.py                   doctor · status · slots · run-due · prepare · test-buffer · validate
 ├─ src/                        Remotion + React Three Fiber renderer
-│  ├─ ChibiVideo.tsx · Captions.tsx · Overlays.tsx · EndCard.tsx · shots.ts · theme.ts
-│  ├─ three/ChibiCharacter.tsx procedural chibi rigs (eyes, blink, lipsync, brows, arms, hair, outfit)
+│  ├─ ChibiVideo.tsx · Captions.tsx · Overlays.tsx · EndCard.tsx · shots.ts · lipsync.ts · theme.ts
+│  ├─ three/ChibiCharacter.tsx procedural chibi rigs (eyes, blink, audio lipsync, brows, arms, hair, outfit)
+│  ├─ three/staging.ts         collision-free per-shot staging + camera solver (in-frame, no overlap)
 │  ├─ three/environments.tsx   10 procedural 3D sets (office, church, cafe, lab, supermarket, gym,
 │  │                           street, harbour, kitchen, theatre)
 │  ├─ three/Props.tsx          20 procedural props
-│  ├─ three/Stage.tsx          scene graph, lighting, shadows, camera direction
-│  └─ three/camera.ts          shot presets, pans, push-ins, orbit, handheld drift
+│  ├─ three/Stage.tsx          scene graph, per-shot staging, lighting, shadows, camera rig
+│  └─ three/camera.ts          side/seed/entrance helpers (+ legacy shot presets)
 ├─ scripts/
 │  ├─ synth_music.mjs          original procedural score + SFX (no samples)
 │  └─ secret_scan.py           pre-push secret scanner (CI gate)
-├─ config/settings.json        all tunables (slots, durations, thresholds, models)
+├─ config/settings.json        all tunables (slots, durations, thresholds, models, quality render)
 ├─ config/style-catalog.json   the chibi_absurd_pov style bible + story formula
-├─ tests/                      179 pytest tests (unit + integration + fake-network e2e)
+├─ tests/                      189 pytest tests (unit + integration + fake-network e2e)
+├─ tests-ts/                   17 Node/tsx tests (staging geometry, shot cuts, lip-sync)
 ├─ docs/architecture.md        internals, data flow, history schema, failure handling
 ├─ docs/reference-style.md     visual/audio style guide derived from the reference video
 ├─ state/history.json          the permanent production history (tracked in git)
 └─ .github/workflows/
-   ├─ ci.yml                   secret scan + pytest + TypeScript typecheck
+   ├─ ci.yml                   secret scan + pytest + TypeScript typecheck + TS staging/lip-sync tests
    ├─ autonomous.yml           15-minute poll: gate job + produce & schedule due slots, commit history
    └─ verify-live.yml          manual live key checks (Gemini, Buffer, Edge TTS, ElevenLabs narrator; optional real publish)
 ```
@@ -148,8 +156,9 @@ python -m agent validate out/2026-06-01-1400/final.mp4 --timeline work/2026-06-0
 
 # tests
 python -m pytest -q
-python scripts/secret_scan.py --root .
 npm run typecheck
+npm test
+python scripts/secret_scan.py --root .
 ```
 
 > `--allow-offline` uses the single deterministic offline test story. It exists for local tests/dry runs only and is **off by default** (also off in the workflows). Real episodes always come from Gemini.
@@ -171,7 +180,7 @@ Secrets (Settings → Secrets and variables → Actions):
 
 Workflows:
 
-- **`ci.yml`** — on push/PR: secret scan, pytest suite, `tsc --noEmit`.
+- **`ci.yml`** — on push/PR: secret scan, pytest suite, `tsc --noEmit`, `npm test` (TS staging, shot-cut and lip-sync tests).
 - **`autonomous.yml`** — `cron: "*/15 * * * *"` plus manual dispatch. GitHub's cron triggers are best-effort and can be delayed by hours under load, so the workflow polls often but cheaply: a small **gate** job (checkout + Python deps + `evaluate_slots`, ~40 s) checks whether any slot is due, newly missed, or a scheduled post is pending reconciliation; only then does the **run** job start. The run job installs ffmpeg, Node and the Remotion browser, runs `doctor`, `slots`, `run-due --publish --skip-idle` when `BUFFER_API_KEY` is present (otherwise dry-run), uploads `out/` + QA/log artifacts, and commits `state/history.json` back to `main` only when it changed. The serialized concurrency group prevents overlapping runs; the file lock plus per-slot status checks make re-runs idempotent. The job fails visibly if `run-due` fails, but artifacts and history are still saved.
 - **`verify-live.yml`** — manual only, read-only by default: `doctor --probe-tts`, Gemini JSON+embedding probe, `story_probe` (one real `generate_story` call, no render/publish), `test-buffer --json`. Optional inputs: `dry_run_slot` renders + QCs a slot end-to-end in a sandboxed history without publishing; `publish_slot` runs the real `prepare --slot … --publish --yes` path end-to-end and commits the resulting history.
 
@@ -201,7 +210,7 @@ Every episode is written for a bright five-year-old to follow the first time the
 
 All schedule logic uses Python's `zoneinfo.ZoneInfo("Asia/Jerusalem")` with the `tzdata` package (no hard-coded UTC offsets, DST-safe). A slot ID is the local wall-clock time, e.g. `2026-06-01-0400` or `2026-06-01-1400`.
 
-- **Prepare in advance:** a slot becomes due `lead_minutes` (240) before its local time. The first poll that finds it due renders the video and schedules it in Buffer for the exact slot instant (`dueAt` in UTC).
+- **Prepare in advance:** a slot becomes due `lead_minutes` (360, six hours) before its local time — the 04:00 slot opens at 22:00 the night before and the 14:00 slot opens at 08:00 — so the supersampled quality render has time to finish. The first poll that finds it due renders the video and schedules it in Buffer for the exact slot instant (`dueAt` in UTC).
 - **Too late to render?** If a run starts within `late_guard_minutes` (10) before the slot or after it, the video is produced and scheduled for `now + late_publish_offset_minutes` (4) rounded up to the next minute.
 - **Catch-up window:** a slot with no prepared video remains eligible for `late_catchup_minutes` (120) after its time; after that it is marked `missed`.
 - **No duplicates:** slots with a `prepared`/`scheduled`/`published` video are never produced again; at most `max_slots_per_run` (2) slots are processed per run; at most `max_attempts_per_slot` (2) failed attempts per slot.
@@ -265,20 +274,35 @@ Before any generation, and on every candidate, `OriginalityChecker` compares the
 ## Testing
 
 ```bash
-python -m pytest -q            # 179 tests
+python -m pytest -q            # 189 Python tests
+npm test                       # 17 TypeScript tests (staging geometry, shot cuts, lip-sync)
 npm run typecheck              # tsc --noEmit
 python scripts/secret_scan.py  # 0 findings
 ```
 
-The suite covers: config/lock/secret scanning (including ElevenLabs `sk_…` keys), scheduler & DST/late windows, history integrity, schema validation + five-year-old language limits, conceptual/script/embedding originality, Gemini/ElevenLabs/Buffer clients with fake HTTP sessions (retries, auth, tus, polling, verification), TTS provider routing with ElevenLabs narrator + Edge fallback/breaker/cache separation, timeline fitting and subtitles, audio/QC gates with real ffmpeg-generated fixtures, and end-to-end pipeline runs with fake renderer/TTS/Buffer (dry run, idempotency, QC failure → no publish, retry budgets, prepared-video publish without re-render, late-window scheduling, Buffer failures, log redaction).
+The Python suite covers: config/lock/secret scanning (including ElevenLabs `sk_…` keys), scheduler & DST/late windows, history integrity, schema validation + five-year-old language limits, conceptual/script/embedding originality, Gemini/ElevenLabs/Buffer clients with fake HTTP sessions (retries, auth, tus, polling, verification), TTS provider routing with ElevenLabs narrator + Edge fallback/breaker/cache separation, timeline fitting and subtitles, measured lip-sync envelopes (real synthetic WAVs, stereo/8-bit handling, timeline embedding and validation), audio/QC gates with real ffmpeg-generated fixtures, render/finalize command construction plus a real-ffmpeg downscale test, and end-to-end pipeline runs with fake renderer/TTS/Buffer (dry run, idempotency, QC failure → no publish, retry budgets, prepared-video publish without re-render, late-window scheduling, Buffer failures, log redaction).
 
-A real full render was also verified locally: 89.75 s, 1080×1920, 30 fps, H.264/AAC, 66.8 MB, 23/23 QC checks passed, contact sheet visually reviewed.
+The TypeScript suite (`node --import tsx --test`) proves the staging solver on every shot type, 1–4 actors, both sides and 0–3 props: every projected actor/prop box is in frame and pairwise disjoint across the whole camera move, close-ups isolate one speaker, over-the-shoulder is a real two-shot, ground silhouettes keep clearance, shot cuts land one frame before the next speaker, and `mouthAt` follows the measured envelope with a word-timing fallback.
+
+A real production render was verified locally and on GitHub Actions: 89.75 s, 1080×1920, 30 fps, H.264/AAC, 53.8 MB, 23/23 QC checks passed, contact sheet visually reviewed. That baseline run took 1358.1 s on a 4-vCPU runner; the supersampled quality master is rendered and checked separately (see below).
+
+---
+
+## Quality pipeline
+
+The renderer was upgraded from "fast draft" to a premium pipeline while keeping every extra stage free:
+
+- **Audio-driven lip-sync:** when the timeline is built, `agent/lip_sync.py` reads each line's exact trimmed WAV (the same file `audio_mix` mixes into the master) and measures a per-frame RMS mouth envelope (gamma-shaped, 10th/95th percentiles, fast attack / slower release). It is stored as `line.mouth`. `ChibiCharacter` no longer fakes chatter with sine jitter; the mouth opening is driven only by the measured audio (`src/lipsync.ts`), with word timings as a fallback for old timelines. Lines without audio get no envelope and a validator rejects malformed ones.
+- **Collision-free staging:** `src/three/staging.ts` plans each shot from the actual cast list, character scales and props. Close-ups and extremes isolate exactly one character (the speaker of the line that fills the shot). `over_shoulder` is a real two-shot with the listener in the left foreground facing the speaker. Group shots line the cast up with the featured actor centred and companion gaps widening until the camera solve fits. Props are placed outside every actor's clearance circle and are included in the camera framing. The camera distance is found by binary search and verified by projecting bounding boxes (radius 0.98·scale, height 2.72·scale) into screen space at sampled phases of the push-in/orbit: everything must sit inside the frame with a margin and no two boxes may overlap. `tests-ts/staging.test.ts` locks this contract in CI.
+- **Sentence-aligned cuts:** `src/shots.ts` snaps interior cuts to one frame before the next line starts, so each close-up shows a complete line from the same speaker instead of cutting mid-sentence.
+- **Premium render & encode:** `config/settings.json` renders Remotion at `supersample: 1.5` (1620×2880, CSS layout stays 1080×1920, ThreeCanvas `dpr=1.5`), intermediate `crf: 8`, `fast` x264 preset, 320K audio and JPEG quality 100, with soft shadows at a 2048 shadow map. A second FFmpeg step downscales with Lanczos to 1080×1920 and encodes the delivery master: `libx264 -preset slow -crf 14`, `yuv420p`, BT.709 tags, AAC 256 kbps at 48 kHz and `+faststart`. QC still verifies the exact delivery container.
+- **Time budget:** `render.timeout_seconds` is 7200, `max_attempts` is 2, `schedule.lead_minutes` is 360 and the `autonomous.yml` run job has `timeout-minutes: 330` (the gate job stays tiny). This gives the slower quality render room to finish on a GPU-less 4-vCPU runner while keeping the 6-hour lead before each slot.
 
 ---
 
 ## Operational notes & limits
 
-- GitHub Actions cron is best-effort and was observed to start hours late under load, which is why `autonomous.yml` polls every 15 minutes behind a ~40 s gate job. With the 4-hour lead window, the 10-minute late guard and the 2-hour catch-up window, a delayed trigger still produces and schedules the slot (late runs publish at `now + 4 min`). Render takes several minutes on a 4-vCPU runner, well inside the lead window. While GitHub's cron is delayed, a slot can also be produced on demand with `workflow_dispatch` on `autonomous.yml` (publish `auto`) or `verify-live.yml` (`publish_slot`).
+- GitHub Actions cron is best-effort and was observed to start hours late under load, which is why `autonomous.yml` polls every 15 minutes behind a ~40 s gate job. With the 6-hour lead window, the 10-minute late guard and the 2-hour catch-up window, a delayed trigger still produces and schedules the slot (late runs publish at `now + 4 min`). The first 1080p production render took 1358 s on a 4-vCPU runner; the supersampled quality render is expected to take roughly an hour or more, which is why the slot opens 6 hours early, the render timeout is 120 minutes and the run job allows 330 minutes. While GitHub's cron is delayed, a slot can also be produced on demand with `workflow_dispatch` on `autonomous.yml` (publish `auto`) or `verify-live.yml` (`publish_slot`).
 - TikTok's own review/moderation after Buffer hands off the post is outside the agent's control; the agent records Buffer's `scheduled`/`published` statuses.
 - The workflow needs `permissions: contents: write` (already set) to commit `state/history.json` using the built-in `GITHUB_TOKEN`; no PAT is needed at runtime.
 - The free Gemini tier has rate limits; the client retries with backoff, falls back to `gemini-3.5-flash-lite` / `gemini-flash-latest` on 404 or outage, and fails the slot cleanly (never publishes) if it cannot get an original, valid story. `GEMINI_MODEL` overrides the primary model. As of January 2027 the older `gemini-2.5-flash` / `gemini-2.5-flash-lite` models return 404 for new API keys, which is why `gemini-3.5-flash` is the default.

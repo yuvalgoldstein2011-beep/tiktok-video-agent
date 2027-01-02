@@ -181,8 +181,8 @@ export const KeyLight: React.FC<{ color?: string; intensity?: number; pos?: Vec3
     intensity={intensity}
     color={color}
     castShadow={shadow}
-    shadow-mapSize-width={1024}
-    shadow-mapSize-height={1024}
+    shadow-mapSize-width={2048}
+    shadow-mapSize-height={2048}
     shadow-camera-left={-5}
     shadow-camera-right={5}
     shadow-camera-top={5}

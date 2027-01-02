@@ -10,6 +10,7 @@
     "render:smoke": "remotion render src/index.ts ChibiSmoke out/smoke.mp4 --concurrency=2 --gl=swangle --codec=h264 --audio-codec=aac --crf=20 --pixel-format=yuv420p",
     "still": "remotion still src/index.ts ChibiVideo preview/frame.png --props=work/render-props.json --gl=swangle --frame=120",
     "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test tests-ts/staging.test.ts tests-ts/mouth.test.ts tests-ts/shots.test.ts",
     "music": "node scripts/synth_music.mjs",
     "test:py": ".venv/Scripts/python.exe -m pytest -q"
   },
@@ -28,6 +29,7 @@
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "@types/three": "^0.188.0",
+    "tsx": "^4.23.18",
     "typescript": "^5.9.3"
   }
 }
