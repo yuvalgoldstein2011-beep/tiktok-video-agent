@@ -1,15 +1,16 @@
 # TikTok Video Agent
 
-A fully autonomous, **$0-cost** AI agent that produces and schedules an original 80–90 second chibi-style 3D TikTok video every day at **04:00** and **14:00 Asia/Jerusalem** — with no paid APIs, no paid plans, no paid hosting, and no stock footage.
+A fully autonomous AI agent that produces and schedules an original 80–90 second chibi-style 3D TikTok video every day at **04:00** and **14:00 Asia/Jerusalem** — with no paid hosting, no stock footage, and no per-video API bills: every stage runs on free tiers or code. The narrator uses the owner's own ElevenLabs voice when an `ELEVENLABS_API_KEY` is configured (free-tier credits or the owner's plan), and automatically falls back to the free Edge TTS voice when it is not.
 
-Every frame, voice line, music note, caption, cut and camera move is generated from code and original text:
+Every frame, voice line, music note, caption, cut and camera move is generated from code and original text, using **very simple language written for a bright five-year-old**:
 
-| Stage | Tool (all free) |
+| Stage | Tool |
 | --- | --- |
-| Story, script, characters, scenes, caption, hashtags | Google Gemini API free tier (`gemini-3.5-flash` + `gemini-embedding-001`) |
+| Story, script, characters, scenes, caption, hashtags | Google Gemini API free tier (`gemini-3.5-flash` + `gemini-embedding-001`), five-year-old language contract |
 | Originality check (script / concept / semantic) | Pure Python + Gemini embeddings |
-| Voices (British narrator + distinct voice per character) | Microsoft Edge TTS via `edge-tts` (free, no key) |
-| Word-level subtitle timings | Edge TTS `WordBoundary` events |
+| Narrator voice ("you") | Owner's ElevenLabs voice **Cavendish** (`Cx1u6YPIa1SPiAbYj3gJ`, your own account) via `/v1/text-to-speech/{voice_id}/with-timestamps`; automatic free fallback to Edge TTS `en-GB-RyanNeural` |
+| Other character voices | Microsoft Edge TTS via `edge-tts` (free, no key) — distinct voice per character |
+| Word-level subtitle timings | ElevenLabs character alignment (narrator) and Edge TTS `WordBoundary` events (characters) |
 | Music + sound effects | Procedural synthesis in `scripts/synth_music.mjs` (Node, no samples) |
 | 3D characters, environments, props, animation | React Three Fiber / Three.js inside Remotion (all procedural) |
 | Video render | Remotion 4 → H.264 + AAC MP4, 1080×1920, 30 fps, BT.709 `yuv420p` |
@@ -30,10 +31,12 @@ every 15 min ──► gate: evaluate_slots(now, Asia/Jerusalem)
                         │  opens 240 min early · late guard 10 min · catch-up 120 min
                         ▼
               for each due slot (idempotent, file-locked)
-  1. story       Gemini JSON → schema validation → originality gate (script + concept + embedding)
+  1. story       Gemini JSON → five-year-old language + schema validation → originality gate
                  reject → feedback & regenerate (max 5) · never reuses a previous premise
-  2. tts         Edge TTS per line, narrator en-GB-RyanNeural +6 %, unique voice per character
-                 auto pacing bumps (+6 % steps) until the story fits 80–90 s
+  2. tts         narrator lines: ElevenLabs Cavendish (Cx1u6YPIa1SPiAbYj3gJ) at ~+6 % speed,
+                 with per-line automatic Edge TTS fallback (en-GB-RyanNeural +6 %);
+                 other characters: unique Edge TTS voices; auto pacing bumps (+6 % steps)
+                 until the story fits 80–90 s
   3. timeline    frame-accurate scenes/shots/lines/captions + subtitle cues
   4. audio       procedural music + SFX → ducked mix → loudnorm −14 LUFS, −1 dBTP → master.wav
   5. render      Remotion (Three.js/WebGL via swangle) → final.mp4
@@ -61,7 +64,8 @@ tiktok-video-agent/
 │  ├─ story_generator.py       prompts, validation loop, originality loop, offline fallback opt-in
 │  ├─ story_bank.py            one deterministic offline test story (200+ words)
 │  ├─ characters.py            character casting, distinct outfits/hair/voices
-│  ├─ tts.py                   Edge TTS synthesis + word boundary capture
+│  ├─ elevenlabs_client.py     ElevenLabs /with-timestamps REST client (narrator voice, alignment → word timings)
+│  ├─ tts.py                   per-line synthesis: ElevenLabs narrator + Edge TTS fallback/characters, cache
 │  ├─ timeline.py              duration fitting, scene/line frames, camera shots, captions
 │  ├─ subtitles.py             SRT + styled ASS sidecars from the exact caption cues
 │  ├─ audio_mix.py             procedural music, ducking, loudness mastering
@@ -84,14 +88,14 @@ tiktok-video-agent/
 │  └─ secret_scan.py           pre-push secret scanner (CI gate)
 ├─ config/settings.json        all tunables (slots, durations, thresholds, models)
 ├─ config/style-catalog.json   the chibi_absurd_pov style bible + story formula
-├─ tests/                      150 pytest tests (unit + integration + fake-network e2e)
+├─ tests/                      179 pytest tests (unit + integration + fake-network e2e)
 ├─ docs/architecture.md        internals, data flow, history schema, failure handling
 ├─ docs/reference-style.md     visual/audio style guide derived from the reference video
 ├─ state/history.json          the permanent production history (tracked in git)
 └─ .github/workflows/
    ├─ ci.yml                   secret scan + pytest + TypeScript typecheck
    ├─ autonomous.yml           15-minute poll: gate job + produce & schedule due slots, commit history
-   └─ verify-live.yml          manual live key checks (Gemini, Buffer, Edge TTS; optional real publish)
+   └─ verify-live.yml          manual live key checks (Gemini, Buffer, Edge TTS, ElevenLabs narrator; optional real publish)
 ```
 
 ---
@@ -162,6 +166,8 @@ Secrets (Settings → Secrets and variables → Actions):
 | `BUFFER_API_KEY` | yes for publishing | Buffer personal API key, scopes `assets:read`, `assets:write`, `posts:write` (<https://publish.buffer.com/settings/api>) |
 | `BUFFER_CHANNEL_ID` | recommended | TikTok channel id in Buffer (shown by `test-buffer`); if blank the first TikTok channel is used |
 | `BUFFER_ORGANIZATION_ID` | optional | discovered automatically from the key when blank |
+| `ELEVENLABS_API_KEY` | optional (recommended) | your own ElevenLabs API key with Text to Speech access (<https://elevenlabs.io/app/settings/api-keys>). Used **only for the narrator**. When missing, invalid, out of credits or the voice is unavailable, the narrator automatically falls back to the free Edge TTS voice `en-GB-RyanNeural` (+6 %). |
+| `ELEVENLABS_VOICE_ID` | optional | overrides the narrator voice ID (default Cavendish `Cx1u6YPIa1SPiAbYj3gJ` from `config/settings.json`; set it if adding the shared voice to your account returns a different ID) |
 
 Workflows:
 
@@ -170,6 +176,24 @@ Workflows:
 - **`verify-live.yml`** — manual only, read-only by default: `doctor --probe-tts`, Gemini JSON+embedding probe, `story_probe` (one real `generate_story` call, no render/publish), `test-buffer --json`. Optional inputs: `dry_run_slot` renders + QCs a slot end-to-end in a sandboxed history without publishing; `publish_slot` runs the real `prepare --slot … --publish --yes` path end-to-end and commits the resulting history.
 
 No secrets are committed: `.env` is git-ignored, `.env.example` holds placeholders only, and `scripts/secret_scan.py` runs in CI and locally before pushes.
+
+### Narrator voice (ElevenLabs Cavendish) and fallback
+
+- Voice: **Cavendish**, ID `Cx1u6YPIa1SPiAbYj3gJ` (<https://elevenlabs.io/voices/Cx1u6YPIa1SPiAbYj3gJ>), set as `tts.narrator_voice` in `config/settings.json`.
+- API: `POST https://api.elevenlabs.io/v1/text-to-speech/{voice_id}/with-timestamps?output_format=mp3_44100_128` with the `xi-api-key` header and model `eleven_multilingual_v2` (override with `ELEVENLABS_MODEL`, e.g. `eleven_flash_v2_5` to use fewer credits). Word timings come from the returned character alignment.
+- Speed: the narrator's rate (`+6 %` default, plus pacing bumps) is mapped to ElevenLabs `voice_settings.speed`, clamped to 0.7–1.2.
+- Scope: **only the narrator ("you") uses ElevenLabs**. Every other character keeps a distinct free Edge TTS voice, and `en-GB-RyanNeural` is reserved as the narrator's Edge fallback.
+- Fallback: if `ELEVENLABS_API_KEY` is missing, the narrator is voiced by Edge TTS `en-GB-RyanNeural` from the start. If a narrator line fails transiently it is retried, then that line is voiced by Edge; a fatal error (401/403/404/422 — bad key, missing voice, exhausted quota) stops further ElevenLabs calls for that run and all remaining narrator lines use Edge. Either way the run completes; logs record `elevenlabs_fallback_edge`/`elevenlabs_unavailable_fallback_edge`.
+- Caching: audio is cached per provider + model + voice + rate + text, so ElevenLabs and Edge versions of the same line never collide.
+- Controls: `TTS_NARRATOR_PROVIDER=edge` forces the free Edge narrator (useful for local dry runs); an Edge voice in `TTS_NARRATOR_VOICE` does the same; `ELEVENLABS_VOICE_ID` overrides the voice ID. `python -m agent doctor --probe-tts` live-probes both Edge and ElevenLabs when configured.
+- Cost: the ElevenLabs call uses your own account — on the free tier it consumes your monthly credits (a ~210-word episode is roughly 1–1.5k characters). Set `TTS_NARRATOR_PROVIDER=edge` or leave `ELEVENLABS_API_KEY` unset to spend nothing.
+
+### Five-year-old language contract
+
+Every episode is written for a bright five-year-old to follow the first time they hear it:
+
+- Prompt + `config/style-catalog.json` `story_formula`: only everyday words; one idea per sentence; most sentences 3–8 words and **never more than 12 words**; each spoken line 1–2 short sentences and **at most 18 words**; no idioms, sarcasm, abstract/corporate words or wordplay that needs reading; jokes are visible (silly surprises, repetition, funny names, slapstick, characters being obviously wrong); no swearing.
+- Enforced in `agent/story_schema.py` (`simple_language_issues`): a line longer than `story.max_line_words` (18) or a sentence longer than `story.max_sentence_words` (12) fails validation, and the feedback is sent back to Gemini so it rewrites (up to 5 attempts). The bundled offline story obeys the same limits. Limits live under `story` in `config/settings.json` (`audience_age: 5`).
 
 ---
 
@@ -241,12 +265,12 @@ Before any generation, and on every candidate, `OriginalityChecker` compares the
 ## Testing
 
 ```bash
-python -m pytest -q            # 150 tests
+python -m pytest -q            # 179 tests
 npm run typecheck              # tsc --noEmit
 python scripts/secret_scan.py  # 0 findings
 ```
 
-The suite covers: config/lock/secret scanning, scheduler & DST/late windows, history integrity, schema validation, originality levels, Gemini/Buffer clients with fake HTTP sessions (retries, auth, tus, polling, verification), timeline fitting and subtitles, audio/QC gates with real ffmpeg-generated fixtures, and end-to-end pipeline runs with fake renderer/TTS/Buffer (dry run, idempotency, QC failure → no publish, retry budgets, prepared-video publish without re-render, late-window scheduling, Buffer failures, log redaction).
+The suite covers: config/lock/secret scanning (including ElevenLabs `sk_…` keys), scheduler & DST/late windows, history integrity, schema validation + five-year-old language limits, conceptual/script/embedding originality, Gemini/ElevenLabs/Buffer clients with fake HTTP sessions (retries, auth, tus, polling, verification), TTS provider routing with ElevenLabs narrator + Edge fallback/breaker/cache separation, timeline fitting and subtitles, audio/QC gates with real ffmpeg-generated fixtures, and end-to-end pipeline runs with fake renderer/TTS/Buffer (dry run, idempotency, QC failure → no publish, retry budgets, prepared-video publish without re-render, late-window scheduling, Buffer failures, log redaction).
 
 A real full render was also verified locally: 89.75 s, 1080×1920, 30 fps, H.264/AAC, 66.8 MB, 23/23 QC checks passed, contact sheet visually reviewed.
 

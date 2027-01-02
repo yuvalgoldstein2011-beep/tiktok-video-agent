@@ -64,6 +64,7 @@ SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("google_api_key", re.compile(r"\bAIza[0-9A-Za-z_\-]{30,}\b")),
     ("aws_access_key_id", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
     ("openai_like_key", re.compile(r"\bsk-(?:proj-)?[A-Za-z0-9_\-]{24,}\b")),
+    ("elevenlabs_api_key", re.compile(r"\bsk_[0-9a-fA-F]{32,}\b")),
     ("slack_token", re.compile(r"\bxox[baprs]-[0-9A-Za-z\-]{10,}\b")),
     ("private_key_block", re.compile(r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----")),
     ("literal_bearer_token", re.compile(r"(?i)\bbearer\s+[A-Za-z0-9_\-\.]{24,}")),

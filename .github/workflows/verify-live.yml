@@ -16,7 +16,7 @@ on:
         type: string
         default: ""
       probe_tts:
-        description: "Also synthesize a test sentence with Edge TTS"
+        description: "Also synthesize test sentences with Edge TTS and (if configured) the ElevenLabs narrator voice"
         type: boolean
         default: true
       story_probe:
@@ -39,6 +39,8 @@ env:
   BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY }}
   BUFFER_CHANNEL_ID: ${{ secrets.BUFFER_CHANNEL_ID }}
   BUFFER_ORGANIZATION_ID: ${{ secrets.BUFFER_ORGANIZATION_ID }}
+  ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+  ELEVENLABS_VOICE_ID: ${{ secrets.ELEVENLABS_VOICE_ID }}
 
 jobs:
   verify:
@@ -69,7 +71,7 @@ jobs:
           pip install -r requirements.txt
           npm ci --no-audit --no-fund
 
-      - name: Doctor + live Edge TTS probe
+      - name: Doctor + live TTS probe (Edge and ElevenLabs when configured)
         run: python -m agent doctor --probe-tts
 
       - name: Live Gemini probe (one tiny JSON request, free tier)

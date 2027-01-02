@@ -35,14 +35,14 @@
       "No platform watermarks or borrowed branding; clean original end card with AI disclosure"
     ],
     "audio": [
-      "British English narration (en-GB-RyanNeural, rate about +6%) with distinct British/Irish voices for other characters",
+      "British English narration by the owner's ElevenLabs voice (Cavendish, rate about +6%), automatically falling back to Edge TTS en-GB-RyanNeural (+6%) when ElevenLabs is not configured or unavailable; other characters use distinct free Edge TTS British/Irish voices",
       "Punchy, playful, sample-free original score with plucky mallets, bass and light drums; ducked under dialogue",
       "Cartoon whooshes, pops and sparkles on cuts and punchlines; loudness around -14 LUFS"
     ]
   },
   "story_formula": {
     "pov": "Second person, present tense: 'You are at...' The protagonist ('You') is visible on screen as the narrator's avatar.",
-    "voice": "Short deadpan sentences (3-9 words), British understatement ('mate', 'love', 'right', 'brilliant'), rapid escalation, zero profanity or graphic violence.",
+    "voice": "Five-year-old-friendly deadpan British narration: only everyday words a bright five-year-old knows, one idea per sentence, most sentences 3-8 words and never more than 12 words, each spoken line 1-2 short sentences and at most 18 words. No idioms, sarcasm, abstract or corporate words, or wordplay that needs reading. Friendly British words ('mate', 'love', 'right', 'brilliant', 'silly') are fine. Jokes are visible: silly surprises, repetition, funny names, slapstick and characters being obviously wrong. Rapid escalation, zero profanity or graphic violence.",
     "structure": [
       "0-8 s: ordinary opening hook with a tiny problem",
       "8-45 s: escalation through 3+ absurd locations or complications; new characters arrive with their own agendas",
@@ -56,7 +56,7 @@
   "production_constraints": [
     "Every visual is generated procedurally in code with React Three Fiber (Three.js) inside Remotion; no stock footage, image slideshows, downloaded models or pre-rendered scenes",
     "Characters, rigs, faces, hair, clothes, props, worlds, lights, cameras and animation are all built in src/three/*",
-    "Audio is synthesized from scratch: Edge TTS voices plus a Node-written original score and SFX",
+    "Audio is synthesized from scratch: the owner's ElevenLabs voice for the narrator (free Edge TTS en-GB-RyanNeural fallback), Edge TTS voices for other characters, plus a Node-written original score and SFX",
     "Output: 1080x1920, 30 fps, H.264 + AAC, 80-90 s, MP4"
   ]
 }

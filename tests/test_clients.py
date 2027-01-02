@@ -344,6 +344,40 @@ def test_build_story_prompt_includes_history_and_constraints(settings, normalize
     assert "chibi_absurd_pov" in prompt1
 
 
+def test_story_prompt_enforces_five_year_old_language(settings, repo_root):
+    catalog = json.loads((repo_root / "config" / "style-catalog.json").read_text(encoding="utf-8-sig"))
+    prompt = build_story_prompt(settings, [], None, catalog, random.Random(7))
+    assert "five-year-old" in prompt
+    assert "NEVER write a sentence longer than 12 words" in prompt
+    assert "at most 18 words" in prompt
+    assert "only everyday words a bright five-year-old knows" in prompt
+    assert "No idioms" in prompt
+    assert "one idea per sentence" in prompt.lower()
+    # The style bible itself carries the simple-language contract.
+    formula = json.dumps(catalog["story_formula"])
+    assert "Five-year-old-friendly" in formula and "never more than 12 words" in formula
+    from agent.story_generator import SYSTEM_PROMPT
+
+    assert "five-year-old" in SYSTEM_PROMPT and "short sentences" in SYSTEM_PROMPT
+    assert "bloody hell" not in SYSTEM_PROMPT
+
+
+def test_generate_story_applies_runtime_narrator_override(make_config, clean_env):
+    from agent.story_generator import _effective_settings
+
+    clean_env.setenv("TTS_NARRATOR_VOICE", "en-GB-SoniaNeural")
+    cfg = make_config()
+    eff = _effective_settings(cfg)
+    assert eff["tts"]["narrator_voice"] == "en-GB-SoniaNeural"
+    assert cfg.settings["tts"]["narrator_voice"] == "Cx1u6YPIa1SPiAbYj3gJ", "config settings must not be mutated"
+
+    # A story generated under the runtime override casts 'you' with the overridden voice.
+    fake = FakeGemini([_fresh_story(cfg.settings)])
+    story, _ = generate_story(cfg, [], Logger(quiet=True), client=fake, allow_offline=False)
+    you = next(c for c in story["characters"] if c["id"] == "you")
+    assert you["voice"] == "en-GB-SoniaNeural"
+
+
 def test_generate_story_offline_fallback_requires_opt_in(make_config, settings):
     from agent.story_schema import normalize_story
 

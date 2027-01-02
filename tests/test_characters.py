@@ -1,4 +1,4 @@
-from agent.characters import ALL_VOICES, assign_characters, normalize_appearance, voice_summary
+from agent.characters import ALL_VOICES, CHARACTER_VOICES, EDGE_NARRATOR_VOICE, assign_characters, is_valid_narrator_voice, normalize_appearance, voice_summary
 
 
 def test_assign_characters_gives_every_character_a_unique_voice(settings):
@@ -12,19 +12,36 @@ def test_assign_characters_gives_every_character_a_unique_voice(settings):
             {"id": "vicar", "name": "Vicar", "appearance": {"gender": "male", "outfit": "cassock"}},
         ]
     }
-    cast = assign_characters(raw, settings, settings["tts"]["narrator_voice"], settings["tts"]["narrator_rate"])["characters"]
+    narrator_voice = settings["tts"]["narrator_voice"]
+    cast = assign_characters(raw, settings, narrator_voice, settings["tts"]["narrator_rate"])["characters"]
     voices = [c["voice"] for c in cast]
     assert len(voices) == len(set(voices)), "every speaker must have a distinct voice"
-    assert all(v in ALL_VOICES for v in voices)
+    assert all(v in ALL_VOICES or is_valid_narrator_voice(v) for v in voices)
     assert cast[0]["id"] == "you"
-    assert cast[0]["voice"] == "en-GB-RyanNeural"
+    # Default narrator voice is the owner's ElevenLabs voice (Cavendish); supporting
+    # characters stay on the free Edge pool.
+    assert narrator_voice == "Cx1u6YPIa1SPiAbYj3gJ"
+    assert cast[0]["voice"] == narrator_voice
     assert cast[0]["voiceRate"] == "+6%"
     assert cast[0]["isNarrator"] is True
     assert all(c["isNarrator"] is False for c in cast[1:])
+    assert all(c["voice"] in CHARACTER_VOICES for c in cast[1:])
+    assert EDGE_NARRATOR_VOICE not in voices
     # Requested-aware gender pool: women get female voices, men get male voices.
     assert cast[2]["voice"] in settings["tts"]["female_voices"]
     assert cast[1]["voice"] in settings["tts"]["male_voices"]
-    assert voice_summary(cast)["you"] == "en-GB-RyanNeural"
+    assert voice_summary(cast)["you"] == narrator_voice
+
+
+def test_edge_narrator_fallback_voice_is_reserved(settings):
+    assert is_valid_narrator_voice("en-GB-RyanNeural")
+    assert is_valid_narrator_voice("Cx1u6YPIa1SPiAbYj3gJ")
+    assert not is_valid_narrator_voice("not-a-real-voice")
+    raw = {"characters": [{"id": "you"}, {"id": "a", "voice": "en-GB-RyanNeural", "appearance": {"gender": "male"}}]}
+    cast = assign_characters(raw, settings, "Cx1u6YPIa1SPiAbYj3gJ", "+6%")["characters"]
+    by_id = {c["id"]: c["voice"] for c in cast}
+    assert by_id["you"] == "Cx1u6YPIa1SPiAbYj3gJ"
+    assert by_id["a"] != EDGE_NARRATOR_VOICE
 
 
 def test_requested_voice_is_honoured_but_never_duplicated(settings):
@@ -56,12 +73,12 @@ def test_missing_you_character_is_inserted_and_duplicate_ids_are_fixed(settings)
     assert len(voices) == len(set(voices))
 
 
-def test_cast_is_capped_and_narrator_falls_back_to_verified_voice(settings):
+def test_cast_is_capped_and_narrator_falls_back_to_configured_voice(settings):
     raw = {"characters": [{"id": f"c{i}"} for i in range(12)]}
     cast = assign_characters(raw, settings, "not-a-real-voice", "+6%")["characters"]
     assert len(cast) <= settings["story"]["max_characters"]
     assert cast[0]["id"] == "you"
-    assert cast[0]["voice"] == "en-GB-RyanNeural"
+    assert cast[0]["voice"] == settings["tts"]["narrator_voice"]
 
 
 def test_normalize_appearance_repairs_junk_and_clamps_scale(settings):

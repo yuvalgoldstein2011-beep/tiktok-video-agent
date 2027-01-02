@@ -11,13 +11,14 @@ This document describes how the agent is put together and why. For setup and usa
 | `agent/scheduler.py` | `Asia/Jerusalem` slots (`YYYY-MM-DD-0400`, `YYYY-MM-DD-1400`) via `zoneinfo` + `tzdata`; computes `due` / `upcoming` / `done` / `missed`, late windows and publish times. |
 | `agent/lock.py` | `FileLock` (stale detection via mtime + dead PID) so only one run touches history at a time. |
 | `agent/history.py` | Permanent append-only history DB (`state/history.json`), atomic saves, `verify()`, `active_video_for_slot()`. |
-| `agent/story_schema.py` | Strict normalisation/validation of Gemini JSON: word counts, scene/line counts, characters, references, highlight phrases, hashtags, caption disclosure. |
+| `agent/story_schema.py` | Strict normalisation/validation of Gemini JSON: word counts, scene/line counts, characters, references, highlight phrases, hashtags, caption disclosure, five-year-old language limits (max 12 words per sentence, max 18 per line). |
 | `agent/originality.py` | Script fingerprints & sequence similarity, concept terms (environment sequence, cast, props), semantic fingerprint, embedding cosine similarity. |
 | `agent/gemini_client.py` | Free-tier Gemini REST client: JSON generation with model fallback, retries, embeddings. |
-| `agent/story_generator.py` | Prompt construction with previous-episode briefs and feedback, validation + originality loop, optional offline fallback (opt-in only). |
+| `agent/story_generator.py` | Five-year-old-language prompt construction with previous-episode briefs and feedback, validation + originality loop, optional offline fallback (opt-in only); applies runtime narrator overrides so story casting matches TTS. |
 | `agent/story_bank.py` | Single deterministic offline story used for tests and `--allow-offline` dry runs. |
-| `agent/characters.py` | Cast normalisation: protagonist `you`, up to 6 characters, unique voices, appearance defaults. |
-| `agent/tts.py` | Edge TTS per line with `WordBoundary` timing, cached audio, rate bumps. |
+| `agent/characters.py` | Cast normalisation: protagonist `you`, up to 6 characters, unique voices, appearance defaults. Accepts the configured ElevenLabs narrator voice ID; supporting characters use only Edge character voices (the narrator's Edge fallback `en-GB-RyanNeural` is reserved). |
+| `agent/elevenlabs_client.py` | ElevenLabs REST client: `POST /v1/text-to-speech/{voice_id}/with-timestamps`, `xi-api-key` auth, model/voice settings, speed clamp 0.7–1.2, base64 MP3 decode, character alignment → word timings; typed retryable/fatal errors. |
+| `agent/tts.py` | Per-line speech synthesis: narrator lines use ElevenLabs (Cavendish by default) with character-alignment timings, per-line Edge TTS fallback and a fatal-error breaker; other characters use distinct Edge TTS voices. Cache key includes provider + model + voice + rate + text; rate bumps. |
 | `agent/timeline.py` | Fits speech into 80–90 s via layout tiers; assigns frames to scenes/lines/words, camera shots (2 per line), caption cues; validates timeline. |
 | `agent/subtitles.py` | Emits `captions.srt` and styled `captions.ass` from caption cues. |
 | `agent/audio_mix.py` | Generates the music score via `scripts/synth_music.mjs`, mixes voice + music with ducking, two-pass loudness normalisation to −14 LUFS / −1 dBTP, 48 kHz WAV. |
@@ -64,7 +65,7 @@ Remotion's default JPEG-frame → H.264 path produced full-range `yuvj420p`. Set
 ## Failure handling
 
 - **Story:** auth error is fatal for the slot; invalid/repetitive output is fed back and retried; after N attempts the slot fails without consuming render time; rejection reasons are stored in `rejected`.
-- **TTS/timeline:** if speech cannot fit 80–90 s, all voices are bumped in +6 % steps (up to 4); persistent failure fails the slot before rendering.
+- **TTS/timeline:** narrator lines go to ElevenLabs first when `ELEVENLABS_API_KEY` and an ElevenLabs voice ID are configured. Missing key → Edge fallback voice from the start. Transient ElevenLabs errors retry then fall back per line; fatal errors (401/403/404/422) trip a batch breaker and every remaining narrator line uses the reserved Edge fallback voice (`en-GB-RyanNeural`). Other characters always use Edge TTS. If speech cannot fit 80–90 s, all voices are bumped in +6 % steps (up to 4); persistent failure (after retries and fallbacks) fails the slot before rendering.
 - **Render:** each attempt is isolated; crashed attempt (non-zero exit, missing/short file) retried up to `render.max_attempts`; both attempts failing raises `render_failed`.
 - **QC:** failed QC triggers one re-render; persistent failure records a `failed` video with QA report and never publishes.
 - **Buffer:** publish failure keeps the prepared video record in history, marks the slot `failed` with `error_stage: publish`, and is retried on the next run that finds the slot due (budget permitting).
@@ -79,7 +80,7 @@ Required per-video fields are enforced on insert (`REQUIRED_VIDEO_FIELDS` in `ag
 
 ## Tests
 
-`tests/` (150 tests):
+`tests/` (179 tests):
 
 - `test_characters.py`, `test_story_schema.py`, `test_originality.py` — validation and originality logic.
 - `test_history.py` — persistence, integrity, immutable fields, append-only behaviour.
@@ -87,6 +88,7 @@ Required per-video fields are enforced on insert (`REQUIRED_VIDEO_FIELDS` in `ag
 - `test_timeline_subtitles.py` — layout fitting, cue chunking/highlights, SRT/ASS output.
 - `test_lock_config_scan.py` — file lock stale handling, config/env loading, secret scanner patterns.
 - `test_validate.py` — QC gates against real ffmpeg-generated good/bad fixtures (colour range, fps, black, freeze, audio).
-- `test_clients.py` — Gemini HTTP client and story generation loops with fake responses.
+- `test_clients.py` — Gemini HTTP client and story generation loops with fake responses; five-year-old prompt contract and runtime narrator override.
+- `test_elevenlabs_tts.py` — ElevenLabs HTTP client (request shape, speed clamp, error mapping, alignment → words) and TTS provider routing (narrator on ElevenLabs, characters on Edge, fatal breaker, per-line transient fallback, provider-separated cache, timing helpers).
 - `test_buffer_client.py` — GraphQL queries/mutations, upload retries/status codes, asset polling, verification.
 - `test_pipeline.py` — end-to-end orchestration with fake TTS/renderer/Buffer: dry run, idempotency, QC failures, retry budgets, prepared publish, late window, Buffer errors, log redaction, reconciler.

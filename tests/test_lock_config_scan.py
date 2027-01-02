@@ -79,8 +79,13 @@ def test_load_config_reads_settings_and_env(tmp_path, clean_env):
     assert cfg.allow_offline_story is True
     assert cfg.timezone_name == "Asia/Jerusalem"
     assert cfg.style_id == "chibi_absurd_pov"
-    assert cfg.narrator_voice == "en-GB-RyanNeural"
+    assert cfg.narrator_provider == "elevenlabs"
+    assert cfg.narrator_voice == "Cx1u6YPIa1SPiAbYj3gJ"
+    assert cfg.elevenlabs_voice_id == "Cx1u6YPIa1SPiAbYj3gJ"
+    assert cfg.narrator_fallback_voice == "en-GB-RyanNeural"
+    assert cfg.edge_narrator_voice == "en-GB-RyanNeural"
     assert cfg.narrator_rate == "+6%"
+    assert cfg.elevenlabs_model == "eleven_multilingual_v2"
     assert cfg.gemini_model == "gemini-3.5-flash"
     assert cfg.state_dir == tmp_path / "state"
     assert cfg.work_dir == tmp_path / "work"
@@ -90,7 +95,39 @@ def test_load_config_reads_settings_and_env(tmp_path, clean_env):
     assert cfg.get("nope.missing", "fallback") == "fallback"
     status = cfg.secret_status()
     assert status["GEMINI_API_KEY"] is True and status["BUFFER_API_KEY"] is True and status["GITHUB_TOKEN"] is False
+    assert status["ELEVENLABS_API_KEY"] is False
     assert all(isinstance(v, bool) for v in status.values())
+
+
+def test_narrator_provider_and_elevenlabs_overrides(tmp_path, clean_env):
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config" / "settings.json").write_text((__import__("pathlib").Path(__file__).parent.parent / "config" / "settings.json").read_text(encoding="utf-8"), encoding="utf-8")
+    clean_env.setenv("ELEVENLABS_API_KEY", "  el-key  ")
+    clean_env.setenv("ELEVENLABS_VOICE_ID", "VoiceIdFromEnv123456")
+    cfg = load_config(tmp_path)
+    assert cfg.elevenlabs_api_key == "el-key"
+    assert cfg.secret_status()["ELEVENLABS_API_KEY"] is True
+    assert cfg.narrator_voice == "VoiceIdFromEnv123456"
+    assert cfg.elevenlabs_voice_id == "VoiceIdFromEnv123456"
+    # An explicit Edge narrator voice disables the ElevenLabs request path.
+    clean_env.setenv("TTS_NARRATOR_VOICE", "en-GB-SoniaNeural")
+    cfg2 = load_config(tmp_path)
+    assert cfg2.narrator_voice == "en-GB-SoniaNeural"
+    assert cfg2.elevenlabs_voice_id is None
+    assert cfg2.edge_narrator_voice == "en-GB-SoniaNeural"
+    # Provider override to edge forces the free fallback even with a valid ElevenLabs voice ID.
+    clean_env.delenv("TTS_NARRATOR_VOICE", raising=False)
+    clean_env.setenv("TTS_NARRATOR_PROVIDER", "edge")
+    cfg3 = load_config(tmp_path)
+    assert cfg3.narrator_provider == "edge"
+    assert cfg3.elevenlabs_voice_id is None
+    assert cfg3.edge_narrator_voice == "en-GB-RyanNeural"
+    # Invalid voice values fall back to the reserved Edge narrator voice.
+    clean_env.setenv("TTS_NARRATOR_PROVIDER", "elevenlabs")
+    clean_env.setenv("TTS_NARRATOR_VOICE", "not a voice")
+    cfg4 = load_config(tmp_path)
+    assert cfg4.narrator_voice == "en-GB-RyanNeural"
+    assert cfg4.elevenlabs_voice_id is None
 
 
 def test_env_overrides_and_dotenv_do_not_override_real_env(tmp_path, clean_env):
@@ -123,6 +160,7 @@ def test_secret_scan_detects_real_looking_secrets(tmp_path, monkeypatch):
     pem = "-----BEGIN " + "RSA PRIVATE KEY-----"
     bearer = "Bearer " + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4"
     aws = "AKIA" + "IOSFODNN7EXAMPLE"
+    elevenlabs = "sk_" + "0123456789abcdef" * 3
     bad_file = "\n".join(
         [
             "title = 'clean'",
@@ -133,6 +171,7 @@ def test_secret_scan_detects_real_looking_secrets(tmp_path, monkeypatch):
             f"aws_key_id = {aws}",
             'API_KEY = "r3alS3cretValu3xyz"',  # secret-scan: ignore (fixture: literal fake secret for the scanner test)
             "password: hunter2hunter2hunter2",  # secret-scan: ignore (fixture)
+            f"xi_api_key = {elevenlabs}",
         ]
     )
     findings = secret_scan.scan_text(bad_file, "leak.txt")
@@ -144,8 +183,9 @@ def test_secret_scan_detects_real_looking_secrets(tmp_path, monkeypatch):
         "literal_bearer_token",
         "aws_access_key_id",
         "generic_secret_assignment",
+        "elevenlabs_api_key",
     } <= rules
-    assert all(f.line in (2, 3, 4, 5, 6, 7, 8) for f in findings if f.rule != "private_key_block" and f.rule != "aws_access_key_id")
+    assert all(f.line in (2, 3, 4, 5, 6, 7, 8, 9) for f in findings if f.rule != "private_key_block" and f.rule != "aws_access_key_id")
 
 
 def test_secret_scan_allows_placeholders_and_normal_code():
@@ -157,6 +197,7 @@ def test_secret_scan_allows_placeholders_and_normal_code():
     clean = "\n".join(
         [
             "GEMINI_API_KEY=your_gemini_api_key_here",
+            "ELEVENLABS_API_KEY=your_elevenlabs_api_key_here",
             "BUFFER_API_KEY=changeme",
             'api_key = os.environ.get("GEMINI_API_KEY", "")',
             "token = '${GITHUB_TOKEN}'",

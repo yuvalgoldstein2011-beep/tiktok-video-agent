@@ -217,7 +217,10 @@ def test_run_due_dry_run_produces_complete_video_and_history(seeded_config, fake
     assert rec["buffer_post_id"] is None and rec["published_at"] is None and rec["error"] is None
     assert rec["originality"] and rec["audio"]["limiter"] is True and rec["qa"]["passed"] is True
     assert rec["render"]["attempts"] == 1
-    assert rec["tts"]["voices"]["you"] == "en-GB-RyanNeural"
+    # The story's narrator is assigned the configured ElevenLabs voice even when the
+    # local fake TTS (no ELEVENLABS_API_KEY) actually speaks through Edge.
+    assert rec["tts"]["voices"]["you"] == "Cx1u6YPIa1SPiAbYj3gJ"
+    assert rec["tts"]["narrator_provider"] == "edge" and rec["tts"]["providers"] == ["edge"]
     assert rec["artifacts"]["video"] == f"out/{SLOT}/final.mp4" and rec["artifacts"]["srt"] and rec["artifacts"]["count"] == 9
     slot = history.slots[SLOT]
     assert slot["status"] == "prepared" and slot["video_id"] == rec["video_id"] and slot["attempts"] == 1

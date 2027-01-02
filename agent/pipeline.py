@@ -641,7 +641,13 @@ def run_slot(
                 "music_seed": music_seed,
                 "rate_bump": bump_used,
             },
-            "tts": {"voices": {c["id"]: c["voice"] for c in story["characters"]}, "rate_bump": bump_used, "lines": len(meta)},
+            "tts": {
+                "voices": {c["id"]: c["voice"] for c in story["characters"]},
+                "providers": sorted({m.get("provider", "edge") for m in meta.values()}),
+                "narrator_provider": next((m.get("provider", "edge") for m in meta.values() if m.get("speaker") == "you"), None),
+                "rate_bump": bump_used,
+                "lines": len(meta),
+            },
             "render": render_meta,
             "qa": qa,
             "timings": timers,
@@ -835,7 +841,11 @@ def run_due(
     state_dir = config.state_dir
     state_dir.mkdir(parents=True, exist_ok=True)
     run_log_path = config.work_dir / "runs" / f"{run_id}.log"
-    run_logger = Logger(run_log_path, secrets=[config.gemini_api_key, config.buffer_api_key, config.github_token], quiet=logger.quiet)
+    run_logger = Logger(
+        run_log_path,
+        secrets=[config.gemini_api_key, config.buffer_api_key, config.github_token, config.elevenlabs_api_key],
+        quiet=logger.quiet,
+    )
     summary: dict[str, Any] = {
         "run_id": run_id,
         "started_at": now.isoformat(),

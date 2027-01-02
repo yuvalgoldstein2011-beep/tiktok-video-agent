@@ -32,7 +32,10 @@ def _setup_stdout() -> None:
 
 
 def _logger(config: Config, name: str = "cli") -> Logger:
-    return Logger(config.work_dir / "logs" / f"{name}.log", secrets=[config.gemini_api_key, config.buffer_api_key, config.github_token])
+    return Logger(
+        config.work_dir / "logs" / f"{name}.log",
+        secrets=[config.gemini_api_key, config.buffer_api_key, config.github_token, config.elevenlabs_api_key],
+    )
 
 
 def _print_json(data: Any) -> None:
@@ -87,6 +90,18 @@ def cmd_doctor(args: argparse.Namespace, config: Config) -> int:
     secrets = config.secret_status()
     add("GEMINI_API_KEY", secrets["GEMINI_API_KEY"], "configured" if secrets["GEMINI_API_KEY"] else "missing (story generation and AI review unavailable; offline fallback only)", required=False)
     add("BUFFER_API_KEY", secrets["BUFFER_API_KEY"], "configured" if secrets["BUFFER_API_KEY"] else "missing (scheduling unavailable; dry-run only)", required=False)
+    add(
+        "ELEVENLABS_API_KEY",
+        secrets["ELEVENLABS_API_KEY"],
+        "configured (narrator uses ElevenLabs voice " + str(config.elevenlabs_voice_id or "n/a") + ")" if secrets["ELEVENLABS_API_KEY"] else f"missing (narrator falls back to Edge TTS {config.edge_narrator_voice})",
+        required=False,
+    )
+    add(
+        "narrator_voice",
+        True,
+        f"requested={config.narrator_voice} provider={config.narrator_provider} edge_fallback={config.edge_narrator_voice}",
+        required=False,
+    )
     if args.probe_tts:
         ok, ver = _tool_version([sys.executable, "-c", "import edge_tts, sys; print('edge-tts', edge_tts.__version__ if hasattr(edge_tts,'__version__') else 'ok')"])
         add("edge_tts_package", ok, ver)
@@ -95,17 +110,45 @@ def cmd_doctor(args: argparse.Namespace, config: Config) -> int:
 
             import edge_tts
 
+            edge_voice = config.edge_narrator_voice
+
             async def _probe() -> int:
                 n = 0
-                async for chunk in edge_tts.Communicate("Doctor check.", config.narrator_voice, rate=config.narrator_rate, boundary="WordBoundary").stream():
+                async for chunk in edge_tts.Communicate("Doctor check.", edge_voice, rate=config.narrator_rate, boundary="WordBoundary").stream():
                     if chunk.get("type") == "audio":
                         n += len(chunk.get("data", b""))
                 return n
 
             size = asyncio.run(asyncio.wait_for(_probe(), timeout=40))
-            add("edge_tts_live", size > 1000, f"{config.narrator_voice} synthesized {size} bytes")
+            add("edge_tts_live", size > 1000, f"{edge_voice} synthesized {size} bytes")
         except Exception as exc:
             add("edge_tts_live", False, f"{type(exc).__name__}: {exc}", required=False)
+        if config.elevenlabs_api_key and config.elevenlabs_voice_id:
+            try:
+                from .elevenlabs_client import ElevenLabsClient
+
+                from .tts import rate_to_speed
+
+                client = ElevenLabsClient(
+                    config.elevenlabs_api_key,
+                    model_id=config.elevenlabs_model,
+                    voice_settings=config.elevenlabs_voice_settings,
+                    output_format=config.elevenlabs_output_format,
+                    timeout=config.elevenlabs_timeout,
+                )
+                audio, words = client.synthesize_with_timestamps(
+                    "Doctor check.", config.elevenlabs_voice_id, speed=rate_to_speed(config.narrator_rate)
+                )
+                add(
+                    "elevenlabs_live",
+                    len(audio) > 1000,
+                    f"{config.elevenlabs_voice_id} ({config.elevenlabs_model}) synthesized {len(audio)} bytes, {len(words)} words",
+                    required=False,
+                )
+            except Exception as exc:
+                add("elevenlabs_live", False, f"{type(exc).__name__}: {str(exc)[:180]}", required=False)
+        elif config.elevenlabs_api_key:
+            add("elevenlabs_live", False, f"skipped: narrator voice {config.narrator_voice!r} is not an ElevenLabs voice ID", required=False)
 
     required_failures = [c for c in checks if c["required"] and not c["ok"]]
     report = {"version": __version__, "root": str(config.root), "ok": not required_failures, "checks": checks, "secrets": secrets}
@@ -363,7 +406,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     d = sub.add_parser("doctor", help="check tools, timezone, history and credentials")
     d.add_argument("--json", action="store_true")
-    d.add_argument("--probe-tts", action="store_true", help="also synthesize a test sentence with Edge TTS")
+    d.add_argument("--probe-tts", action="store_true", help="also synthesize test sentences with Edge TTS and (if configured) the ElevenLabs narrator voice")
     d.set_defaults(func=cmd_doctor)
 
     s = sub.add_parser("status", help="show history: videos, slots, rejected candidates, integrity")

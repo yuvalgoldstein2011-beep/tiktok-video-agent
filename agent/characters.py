@@ -1,10 +1,12 @@
-"""Character normalisation, appearance defaults and unique Edge TTS voice casting."""
+"""Character normalisation, appearance defaults and unique voice casting."""
 from __future__ import annotations
 
 import re
 from typing import Any
 
 HEX_COLOR = re.compile(r"^#[0-9A-Fa-f]{6}$")
+# ElevenLabs voice IDs are short alphanumeric tokens (the narrator voice is in settings).
+ELEVENLABS_VOICE_RE = re.compile(r"^[A-Za-z0-9]{16,32}$")
 
 DEFAULT_APPEARANCE: dict[str, Any] = {
     "skin": "#8D5524",
@@ -35,9 +37,26 @@ MALE_VOICES = [
     "en-IE-ConnorNeural",
     "en-AU-WilliamMultilingualNeural",
 ]
-ALL_VOICES = ["en-GB-RyanNeural"] + MALE_VOICES + FEMALE_VOICES
+# Edge voices used by supporting characters. en-GB-RyanNeural is reserved for the
+# narrator's Edge fallback and is never assigned to another speaker.
+CHARACTER_VOICES = MALE_VOICES + FEMALE_VOICES
+EDGE_NARRATOR_VOICE = "en-GB-RyanNeural"
+ALL_VOICES = [EDGE_NARRATOR_VOICE] + CHARACTER_VOICES
 
 RATE_PATTERN = re.compile(r"^[+-]\d{1,2}%$")
+
+
+def is_edge_voice(voice: Any) -> bool:
+    return isinstance(voice, str) and voice in ALL_VOICES
+
+
+def is_elevenlabs_voice_id(voice: Any) -> bool:
+    return isinstance(voice, str) and bool(ELEVENLABS_VOICE_RE.match(voice))
+
+
+def is_valid_narrator_voice(voice: Any) -> bool:
+    """A narrator is either a verified Edge voice or an ElevenLabs voice ID."""
+    return is_edge_voice(voice) or is_elevenlabs_voice_id(voice)
 
 # A small palette of pleasing outfit colours used when a model gives us junk.
 FALLBACK_SHIRTS = ["#FF6B1A", "#3D5AFE", "#C2185B", "#00897B", "#F9A825", "#6A1B9A", "#2E7D32", "#D84315"]
@@ -108,7 +127,8 @@ def assign_characters(story: dict[str, Any], settings: dict[str, Any], narrator_
     """Normalise the cast, guarantee the 'you' avatar, and give every speaker a unique voice."""
     story_cfg = settings.get("story", {})
     tts_cfg = settings.get("tts", {})
-    verified = [v for v in tts_cfg.get("verified_voices", ALL_VOICES) if v in ALL_VOICES]
+    # Supporting characters may only use Edge character voices; the narrator's voice is reserved.
+    verified = [v for v in tts_cfg.get("verified_voices", CHARACTER_VOICES) if v in CHARACTER_VOICES]
     max_chars = int(story_cfg.get("max_characters", 6))
 
     raw_chars = story.get("characters")
@@ -133,11 +153,16 @@ def assign_characters(story: dict[str, Any], settings: dict[str, Any], narrator_
     # Inserting the guaranteed 'you' avatar must never push the cast over the cap.
     cast = cast[:max_chars]
 
-    narrator_cfg = tts_cfg.get("narrator_voice", "en-GB-RyanNeural")
-    narrator = narrator_voice if narrator_voice in ALL_VOICES else narrator_cfg
-    if narrator not in ALL_VOICES:
-        narrator = "en-GB-RyanNeural"
-    used: set[str] = {narrator}
+    fallback_voice = tts_cfg.get("narrator_fallback_voice", EDGE_NARRATOR_VOICE)
+    if fallback_voice not in ALL_VOICES:
+        fallback_voice = EDGE_NARRATOR_VOICE
+    narrator_cfg = tts_cfg.get("narrator_voice", fallback_voice)
+    narrator = narrator_voice if is_valid_narrator_voice(narrator_voice) else narrator_cfg
+    if not is_valid_narrator_voice(narrator):
+        narrator = fallback_voice
+    # Reserve both the configured narrator voice and the Edge fallback so no supporting
+    # character can ever borrow either one.
+    used: set[str] = {narrator, fallback_voice}
 
     # Pass 1: honour requested voices when they are valid and free.
     chosen: dict[str, str] = {}

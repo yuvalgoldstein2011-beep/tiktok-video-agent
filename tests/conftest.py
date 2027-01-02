@@ -27,6 +27,10 @@ ENV_KEYS_TO_CLEAR = (
     "GEMINI_MODEL",
     "TTS_NARRATOR_VOICE",
     "TTS_NARRATOR_RATE",
+    "TTS_NARRATOR_PROVIDER",
+    "ELEVENLABS_API_KEY",
+    "ELEVENLABS_VOICE_ID",
+    "ELEVENLABS_MODEL",
 )
 
 
@@ -77,6 +81,7 @@ def make_config(tmp_path, clean_env):
             buffer_organization_id=kwargs.get("buffer_organization_id", ""),
             buffer_channel_id=kwargs.get("buffer_channel_id", ""),
             github_token=kwargs.get("github_token", ""),
+            elevenlabs_api_key=kwargs.get("elevenlabs_api_key", ""),
             allow_offline_story=kwargs.get("allow_offline_story", False),
         )
 
@@ -124,6 +129,8 @@ def fake_meta_for(story: dict[str, Any], work_dir: Path, sec_per_word: float = 0
                 "speaker": line["speaker"],
                 "text": line["text"],
                 "voice": speaker["voice"],
+                "provider": "edge",
+                "model": "",
                 "rate": speaker.get("voiceRate", "+5%"),
                 "rateBump": 0,
                 "file": str(work_dir / "audio" / "lines" / f"{key}.wav"),

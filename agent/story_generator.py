@@ -1,6 +1,7 @@
 """AI story generation with Gemini, originality gating and a clearly-labelled offline fallback."""
 from __future__ import annotations
 
+import copy
 import json
 import random
 import re
@@ -18,25 +19,38 @@ class StoryGenerationError(RuntimeError):
     pass
 
 
-SYSTEM_PROMPT = """You are the head writer and showrunner of a daily, fully code-animated 3D TikTok comedy series.
+SYSTEM_PROMPT = """You are the head writer and showrunner of a daily, fully code-animated 3D TikTok comedy series for a five-year-old audience.
 The visual style is "chibi_absurd_pov": toy-like chibi 3D characters with oversized heads, huge glossy eyes, chunky sculpted hair and distinct outfits; saturated candy-coloured storybook sets; fast cinematic camera cuts; bold outlined captions; deadpan British second-person narration that escalates into joyful surreal chaos.
+
+EVERY episode must use very simple language that a bright five-year-old can follow the first time they hear it. Use everyday words a five-year-old knows, short sentences with one idea at a time, and concrete, visible jokes. No idioms, sarcasm, abstract or corporate words, or wordplay that needs reading. Jokes come from silly surprises, repetition, funny names, slapstick and characters being obviously wrong.
 
 You write ORIGINAL 80-90 second stories. You never reuse a premise, title, character name, joke, twist or location idea from the list of previous episodes, and you never produce a re-skinned version of an earlier story. Every script has a strong first-line hook, clear escalation, surprising twist and a circular punchline that calls back to the opening. No profanity, slurs, sexual content, real brands or graphic violence.
 
 Write ONLY valid JSON matching the requested schema."""
 
 
+def _effective_settings(config: Config) -> dict[str, Any]:
+    """Copy settings with runtime narrator overrides applied, so story casting matches TTS."""
+    settings = copy.deepcopy(config.settings)
+    tts = settings.setdefault("tts", {})
+    tts["narrator_voice"] = config.narrator_voice
+    tts["narrator_rate"] = config.narrator_rate
+    return settings
+
+
 def _schema_hint(settings: dict[str, Any]) -> str:
     s = settings["story"]
+    max_sentence = int(s.get("max_sentence_words", 12))
+    max_line = int(s.get("max_line_words", 18))
     return f"""
 Return one JSON object with EXACTLY these keys:
 {{
-  "title": "string (max 70 chars, original)",
-  "logline": "one-sentence pitch",
-  "summary": "4-6 sentence full-story summary including the ending",
-  "setting": "one sentence describing the world/locations",
-  "visual_concept": "one sentence describing the signature visual idea for this episode",
-  "caption": "TikTok caption: short hook line, 2-4 sentences of context, a question, and the sentence 'Original AI-assisted animation, voices and music made entirely with code.' Do not put hashtags inside the caption text.",
+  "title": "string (max 70 chars, original, simple words)",
+  "logline": "one simple sentence pitch",
+  "summary": "4-6 simple sentences summarising the full story including the ending",
+  "setting": "one simple sentence describing the world/locations",
+  "visual_concept": "one simple sentence describing the signature visual idea for this episode",
+  "caption": "TikTok caption in the same simple five-year-old-friendly words: short hook line, 2-3 short sentences of context, a simple question, and the sentence 'Original AI-assisted animation, voices and music made entirely with code.' Do not put hashtags inside the caption text.",
   "hashtags": ["#Tag", "... 8 to 10 original, relevant hashtags"],
   "characters": [
     {{
@@ -68,7 +82,7 @@ Return one JSON object with EXACTLY these keys:
       "lines": [
         {{
           "speaker": "character id",
-          "text": "the spoken sentence",
+          "text": "1-2 very short spoken sentences a five-year-old understands, at most {max_line} words total and no sentence over {max_sentence} words",
           "emotion": "one of {s['allowed_emotions']}",
           "action": "one short verb/gesture, e.g. point, shrug, wave, freeze, reach",
           "highlight": ["1 to 3 exact words or short phrases copied from this line that should appear yellow in the captions (the punchline)"]
@@ -78,7 +92,8 @@ Return one JSON object with EXACTLY these keys:
   ]
 }}
 
-Verified working Edge TTS voices for OTHER characters (never reuse en-GB-RyanNeural, which is the narrator's voice; give each speaking character a different voice):
+The narrator 'you' is voiced by the separately configured narrator voice; do NOT choose a voice for 'you'.
+Verified working Edge TTS voices for OTHER characters only (never reuse the narrator's reserved Edge fallback en-GB-RyanNeural; give each speaking character a different voice):
 female: en-GB-SoniaNeural, en-GB-MaisieNeural, en-GB-LibbyNeural, en-GB-HollieNeural, en-IE-EmilyNeural, en-AU-NatashaNeural
 male: en-GB-ThomasNeural, en-GB-OliverNeural, en-IE-ConnorNeural, en-AU-WilliamMultilingualNeural
 """
@@ -125,14 +140,16 @@ def build_story_prompt(
     chosen_envs = rng.sample(envs, n_env)
     seed_kicker = rng.choice(
         [
-            "Set it around a very British everyday object or ritual (a kettle, a queue, a parking space, a work meeting, a bus, a packed lunch).",
-            "Set it around an everyday institution (a library, a surgery, a school fair, a council office, a corner shop, a gym).",
-            "Set it around a small domestic catastrophe (a missing sock, a burnt toast, a locked shed, a dodgy boiler, a neighbour's cat).",
+            "Set it around an everyday object a child knows (a kettle, a wobbly chair, a lost sock, a birthday cake, a red bus, a packed lunch).",
+            "Set it around a familiar place (a shop, a school, a library, a cafe, a park, a kitchen).",
+            "Set it around a small silly problem (a missing sock, burnt toast, a locked shed, a grumpy cat, a runaway balloon).",
         ]
     )
     scenes_hint = rng.randint(14, 18)
     words_hint = s["target_words"]
-    prompt = f"""Write today's episode of the series.
+    max_sentence = int(s.get("max_sentence_words", 12))
+    max_line = int(s.get("max_line_words", 18))
+    prompt = f"""Write today's episode of the series for a five-year-old audience.
 
 STYLE: chibi_absurd_pov - deadpan British second-person POV comedy with joyful surreal escalation, exactly like this style bible:
 {json.dumps((style_catalog or {}).get("story_formula", {}), ensure_ascii=False)}
@@ -146,14 +163,20 @@ HARD REQUIREMENTS:
 - Total spoken words across ALL lines: {s['min_words']} to {s['max_words']} (aim for {words_hint}). Count every word carefully.
 - Number of scenes: between {s['min_scenes']} and {s['max_scenes']} (aim for {scenes_hint}). Every scene has 1 or 2 short spoken lines. No silent scenes.
 - Characters: 'you' (protagonist/narrator, voiced by the narrator) plus 2 to 4 other speaking characters. Each other character must speak at least once and have a distinct look and personality.
-- The narrator ('you') speaks in second person present tense. Other characters speak in first person, short punchy British dialogue (use 'mate', 'love', 'right', 'brilliant', 'bloody hell' etc. naturally, never profanity).
-- Sentence length: short. Most sentences 3-9 words. Use full stops for punchy pacing rather than long commas.
+- LANGUAGE FOR A FIVE-YEAR-OLD (non-negotiable):
+  * Use only everyday words a bright five-year-old knows the first time they hear them.
+  * One idea per sentence. Most sentences are 3-8 words. NEVER write a sentence longer than {max_sentence} words. Split long ideas into separate short sentences.
+  * Each spoken line has 1-2 short sentences and at most {max_line} words.
+  * No idioms, sarcasm, puns that need reading, corporate or abstract words (for example 'HR', 'tribunal', 'bureaucracy', 'consequences', 'existential', 'leverage'). Say the concrete thing instead: 'the boss', 'the big rule', 'the silly machine'.
+  * Jokes must be visible or obvious: a silly surprise, something repeating, a funny name, slapstick, a character being wrong about something simple.
+  * If there is a twist, say plainly what is happening. Do not be clever at the expense of being clear.
+- The narrator ('you') speaks in second person present tense with simple words. Other characters speak in first person with short, simple sentences. Friendly British words like 'mate', 'love', 'brilliant' and 'silly' are fine. No swearing (no 'bloody hell' either).
 - Structure: opening hook in the first 8 seconds; three escalating complications; a confident twist; a final line that loops back to the opening line or image.
 - camera_shots: 2-4 entries per scene; vary them: wide, closeup, extreme, low, orbit, topdown, side, over_shoulder, medium. Always include close-up reaction shots.
 - Every scene needs a clear physical `animation` note and each line an `action` verb. Characters must be doing things we can see.
 - highlight: 1-3 exact words/phrases per line copied from that line's text. These become yellow caption words. Put them on the joke/punchline.
 - Title, premise, character names, locations used, jokes and twist must all be brand new compared with the previous episodes below.
-- caption: engaging, honest and natural; no hashtags inside; include the AI-disclosure sentence exactly once.
+- caption: simple, friendly and honest, using the same five-year-old-friendly words; 2-3 short sentences and a simple question; no hashtags inside; include the AI-disclosure sentence exactly once.
 - Return JSON only.
 
 {_history_block(history)}
@@ -210,7 +233,7 @@ def generate_story(
     offline_candidates: list[dict[str, Any]] | None = None,
 ) -> tuple[dict[str, Any], OriginalityResult]:
     """Generate a validated, original story or raise StoryGenerationError."""
-    settings = config.settings
+    settings = _effective_settings(config)
     allow_offline = config.allow_offline_story if allow_offline is None else allow_offline
     rng = rng or random.Random()
     checker = OriginalityChecker(settings["originality"], embed_fn=embed_fn)

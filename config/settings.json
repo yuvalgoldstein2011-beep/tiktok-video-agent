@@ -30,6 +30,9 @@
     "max_true_peak_db": -1.0
   },
   "story": {
+    "audience_age": 5,
+    "max_sentence_words": 12,
+    "max_line_words": 18,
     "min_words": 200,
     "max_words": 230,
     "target_words": 212,
@@ -100,9 +103,20 @@
     "allowed_outfits": ["hoodie", "suit", "cassock", "labcoat", "apron", "dress", "jumper", "jacket", "uniform"]
   },
   "tts": {
-    "narrator_voice": "en-GB-RyanNeural",
+    "narrator_provider": "elevenlabs",
+    "narrator_voice": "Cx1u6YPIa1SPiAbYj3gJ",
+    "narrator_fallback_voice": "en-GB-RyanNeural",
     "narrator_rate": "+6%",
     "character_rate": "+5%",
+    "elevenlabs": {
+      "model_id": "eleven_multilingual_v2",
+      "output_format": "mp3_44100_128",
+      "stability": 0.55,
+      "similarity_boost": 0.75,
+      "style": 0.15,
+      "use_speaker_boost": true,
+      "timeout_seconds": 60
+    },
     "verified_voices": [
       "en-GB-RyanNeural",
       "en-GB-SoniaNeural",

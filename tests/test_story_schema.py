@@ -112,6 +112,52 @@ def test_defaults_repair_cameras_mood_props_and_action(settings, offline_raw_sto
     assert s1["id"] == "s02"
 
 
+def test_five_year_old_language_settings_are_present(settings):
+    s = settings["story"]
+    assert s["audience_age"] == 5
+    assert s["max_sentence_words"] == 12
+    assert s["max_line_words"] == 18
+    # The bundled offline story is written to the same contract.
+    from agent.story_schema import simple_language_issues, script_text
+
+    story = normalize_story(copy.deepcopy(offline_story_candidates()[0]), settings)
+    for scene in story["scenes"]:
+        for line in scene["lines"]:
+            assert simple_language_issues(line["text"], s, "offline") == [], line["text"]
+
+
+def test_sentence_longer_than_twelve_words_is_rejected(settings, offline_raw_story):
+    raw = copy.deepcopy(offline_raw_story)
+    raw["scenes"][0]["lines"][0]["text"] = (
+        "This is a very long and winding sentence that keeps going and going far past what a five year old can follow."
+    )
+    with pytest.raises(StoryValidationError) as exc:
+        normalize_story(raw, settings)
+    issues = " ".join(exc.value.issues)
+    assert "sentence has" in issues and "max 12 for a five-year-old" in issues
+    assert "scene 1 line 1" in issues
+
+
+def test_line_longer_than_eighteen_words_is_rejected_even_when_sentences_are_short(settings, offline_raw_story):
+    raw = copy.deepcopy(offline_raw_story)
+    long_line = " ".join(f"Word{i}." for i in range(19))  # 19 one-word sentences
+    raw["scenes"][0]["lines"][0]["text"] = long_line
+    with pytest.raises(StoryValidationError) as exc:
+        normalize_story(raw, settings)
+    issues = " ".join(exc.value.issues)
+    assert "line has 19 words (max 18 for a five-year-old)" in issues
+    assert "sentence has" not in issues
+
+
+def test_simple_language_issues_accepts_short_text_and_respects_overrides(settings):
+    from agent.story_schema import simple_language_issues
+
+    cfg = {"max_sentence_words": 12, "max_line_words": 18}
+    assert simple_language_issues("You see a cake. It is big. You smile.", cfg, "x") == []
+    assert simple_language_issues("One two three four five six seven eight nine ten eleven twelve thirteen.", cfg, "x")
+    assert simple_language_issues("One. Two. Three.", {"max_sentence_words": 12, "max_line_words": 2}, "x")
+
+
 def test_fingerprints_are_deterministic(normalized_story, offline_raw_story, settings):
     again = normalize_story(copy.deepcopy(offline_raw_story), settings)
     assert again["script_fingerprint"] == normalized_story["script_fingerprint"]

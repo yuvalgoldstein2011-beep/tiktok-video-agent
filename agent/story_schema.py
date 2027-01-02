@@ -9,6 +9,7 @@ from .characters import assign_characters
 
 WORD_RE = re.compile(r"[A-Za-z0-9]+(?:['’][A-Za-z0-9]+)?")
 SLUG_RE = re.compile(r"[^a-z0-9_]+")
+SENTENCE_SPLIT_RE = re.compile(r"[.!?]+")
 DEFAULT_HASHTAGS = ["#3DAnimation", "#Chibi", "#ShortFilm", "#BritishHumour", "#AIAnimation", "#OriginalAnimation", "#Comedy"]
 
 
@@ -55,6 +56,27 @@ def _normalize_hashtags(raw: Any, caption: str) -> list[str]:
         if d.lower() not in {x.lower() for x in tags}:
             tags.append(d)
     return tags[:12]
+
+
+def simple_language_issues(text: str, story_cfg: dict[str, Any], where: str) -> list[str]:
+    """Enforce the measurable part of the five-year-old language contract.
+
+    Vocabulary is guided by the prompt; here we hard-limit spoken sentence length and
+    line length so long, winding sentences are rejected and regenerated. The limits are
+    configurable under ``settings.story`` (``max_sentence_words`` / ``max_line_words``).
+    """
+    issues: list[str] = []
+    max_sentence = int(story_cfg.get("max_sentence_words", 12))
+    max_line = int(story_cfg.get("max_line_words", 18))
+    total = len(word_tokens(text))
+    if total > max_line:
+        issues.append(f"{where}: line has {total} words (max {max_line} for a five-year-old); shorten it")
+    for sentence in SENTENCE_SPLIT_RE.split(text):
+        n = len(word_tokens(sentence))
+        if n > max_sentence:
+            snippet = " ".join(sentence.split())[:60]
+            issues.append(f"{where}: sentence has {n} words (max {max_sentence} for a five-year-old); split it up ('{snippet}')")
+    return issues
 
 
 def _highlight_list(raw: Any, text: str) -> list[str]:
@@ -129,6 +151,7 @@ def normalize_story(raw: dict[str, Any], settings: dict[str, Any], source: str =
             text = _clean_str(raw_line.get("text"), 240)
             if not text:
                 continue
+            issues.extend(simple_language_issues(text, story_cfg, f"scene {idx + 1} line {len(lines) + 1}"))
             speaker = _clean_str(raw_line.get("speaker") or raw_line.get("character"), 30).lower()
             speaker = SLUG_RE.sub("_", speaker).strip("_")
             if speaker not in char_ids:
